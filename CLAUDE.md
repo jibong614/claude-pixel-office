@@ -2,10 +2,22 @@
 
 Claude Code 세션을 미니어처 픽셀 사무실로 보여 주는 Windows 프로그램(WPF + WebView2, .NET 8).
 세션 = 직원, 작업 폴더 = 팀 구역, 서브에이전트 = 인턴. 지금 하는 일은 자세·모니터·말풍선으로 표시.
+다른 AI 도구(Claude 데스크톱·Cursor·Windsurf·Antigravity 는 MCP, ChatGPT 등은 창에 붙여넣기)도 직원으로 보인다.
 사용법·구조는 [README.md](README.md), 휴대폰 연결은 [docs/MOBILE.md](docs/MOBILE.md).
 
+## 이어서 작업할 때 (사람·AI 모두)
+- 개발하는 PC 에는 개인 개발 기록 `docs/HANDOFF.md`(공개 안 함)가 있다. 있으면 **먼저 읽는다** — 지금 상태·사용자 결정·함정·시험 방법.
+- 작업을 마치면 그 0절 "작업 내역"에 날짜·버전·한 일·남은 일을 한 줄 더하고, 바뀐 사실은 주제별 절에 고쳐 넣는다. 인수인계 문서를 따로 새로 만들지 않는다.
+
+## 어디에 무엇이
+- 사무실 화면·설정·휴대폰 화면은 모두 `wwwroot/office.js`(캔버스·패널·설정 `SETTINGS` 배열) + `office.css`. C# ↔ 화면은 화면이 `{cmd}`, C# 이 `{type}`
+- 바탕화면 위젯·미니바·산책 모드는 `WidgetWindow.cs`, 트레이에서 바로 여는 설정 창은 `SettingsWindow.cs`
+- MCP 서버(`HookServer` 의 `/mcp` 와 `ClaudeOffice.exe --mcp`)·AI 도구 연결은 `Mcp/`
+- `app.json` 의 저장 이름(`WidgetWindow`·`PetWindow`·`MiniBarWindow` 등 `JsonPropertyName`)은 바꾸지 않는다 — 바꾸면 사용자의 창 위치가 사라진다
+
 ## 버전
-- 버전은 `src/ClaudeOffice/ClaudeOffice.csproj` 의 `<Version>` 하나가 원본이다(창 제목 `… v1.2.0`, exe 파일 버전, 앱 안 업데이트 비교).
+- 버전은 `src/ClaudeOffice/ClaudeOffice.csproj` 의 `<Version>` 하나가 원본이다(창 제목 `… v1.9.49`, exe 파일 버전, 앱 안 업데이트 비교).
+  셋째 자리는 두 자리로 쓴다(1.9.99 다음은 2.0.00).
 - 올릴 때 [docs/CHANGELOG.md](docs/CHANGELOG.md) 맨 위에 그 버전에서 바뀐 것을 적는다.
 - 휴대폰 화면은 앱과 따로 배포되므로 `wwwroot/office.js` 의 `PAGE_VERSION` 에도 같은 버전을 적는다(다르면 빌드가 멈춘다). 설정 맨 위에 보인다.
 
@@ -23,7 +35,10 @@ Claude Code 세션을 미니어처 픽셀 사무실로 보여 주는 Windows 프
   시험으로 무료 서버에 올렸다면 끝낼 때 휴대폰 연결을 꺼서(끄면 올린 요약을 지운다) 남기지 않는다.
 - 대화 기록 해석 로직을 바꿨으면 `dotnet run --project tools\watchtest` 로 실제 기록에 대한 결과를 확인한다
   (`-- --phrases 200`: 말풍선 문구 점검, `-- --hooks 30`: 훅 수신 점검).
+- 단위 시험은 `dotnet test tests\ClaudeOffice.Tests -c Release "/p:OutputPath=<임시>\bin\" "/p:IntermediateOutputPath=<임시>\obj\"` —
+  출력 폴더를 따로 두면 실행 중인 앱이 있어도 파일 잠금(MSB3026) 없이 돈다.
 - `~/.claude/settings.json` 같은 **Claude Code 전역 설정은 사용자 확인 없이 바꾸지 않는다**(훅 연동 포함).
+  다른 AI 도구의 MCP 설정 파일(`claude_desktop_config.json`·`~/.cursor/mcp.json` 등)도 사용자가 설정에서 연결을 누를 때만 쓴다.
   훅 시험은 `claude -p --settings <임시파일> --no-session-persistence` 나 `watchtest --setup`(복사본 폴더)으로 한다.
   앱으로 훅·휴대폰 지시를 시험할 때는 `CLAUDE_CONFIG_DIR`(임시 설정 폴더)과 `CLAUDEOFFICE_HOOK_PORT`(예: 47899)를 함께 바꿔 실제 앱(47821)·실제 설정과 겹치지 않게 한다.
   시험용 `claude` 의 기록이 실제 `~/.claude/projects` 에 남지 않게 한다(정션으로 잇지 말 것).

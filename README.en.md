@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/jibong614/claude-pixel-office?color=7c3aed&label=Release)](https://github.com/jibong614/claude-pixel-office/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4)](https://github.com/jibong614/claude-pixel-office)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)](https://dotnet.microsoft.com/download/dotnet/8.0)
-[![Tests](https://img.shields.io/badge/Tests-71%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
+[![Tests](https://img.shields.io/badge/Tests-81%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
 [![License](https://img.shields.io/github/license/jibong614/claude-pixel-office?color=green)](LICENSE)
 
 **See at a glance what Claude Code, Google Antigravity, Cursor, Windsurf, ChatGPT, and other AI coding assistants are doing — as a retro pixel-art office on Windows with direct instruction delivery.**  
@@ -27,23 +27,23 @@
 
 > [!NOTE]
 > This is an unofficial, community-driven open-source tool not affiliated with Anthropic. It safely and read-only parses local conversation logs recorded by Claude Code on your PC.  
-> To switch language in the app: Tray right-click ⚙️ **Settings → 🏢 Office → Language → English**.
+> To switch language in the app: Tray right-click ⚙️ **Settings → 🏢 Display & Theme → Language → English**.
 
 ---
 
 ## 📸 Screenshots
 
 ### 💻 Main Screens
-| 🧑‍💻 Pixel Office Mode | 💼 Business Dashboard Mode (`Shortcut O`) |
+| 🧑‍💻 Pixel Office Mode | 💼 Business Dashboard Mode |
 | :---: | :---: |
 | <img src="docs/screenshots/basic_office.png" width="460" alt="Pixel Office Mode"> | <img src="docs/screenshots/office_mode.png" width="460" alt="Business Dashboard Mode"> |
 | *Pixel art agents, desks, subagent interns, autonomous idle behaviors* | *Clean, dot-free card grid with a unified dark tone (`#0d0f17`)* |
 
-### 🎵 Cozy Coding BGM Player (Built-in 5 Tracks ⇄ YouTube Top 3)
-| 🎹 Built-in Lo-Fi 5 Tracks & 4 Stem Live Mixer | 📺 YouTube Coding Music 3-Mix & Vertical Checklist |
+### 🎵 Cozy Coding BGM Player (Built-in 5 Tracks ⇄ YouTube 10 Tracks)
+| 🎹 Built-in Lo-Fi 5 Tracks & 4 Stem Live Mixer | 📺 10 Popular YouTube Coding Tracks & Playlist |
 | :---: | :---: |
 | <img src="docs/screenshots/bgm_internal.png" width="460" alt="Built-in Lo-Fi 5 Tracks Mixer"> | <img src="docs/screenshots/bgm_youtube.png" width="460" alt="YouTube Coding Music Player"> |
-| *5 distinct 4-minute tracks (Jazz Lo-Fi, Synthwave, Bossa Nova, Ambient, 16-Bit Arcade) + 4-stem live instrument toggles* | *Curated top 3 coding music streams + `✓` checkbox loop toggle + floating mini player* |
+| *5 distinct 4-minute tracks (Jazz Lo-Fi, Synthwave, Bossa Nova, Ambient, 16-Bit Arcade) + 4-stem live instrument toggles* | *10 high-view coding music tracks + `✓` checkbox to include/skip + bottom-right player bar* |
 
 ### 🛋️ Office Life & Kanban
 | 🛋️ Furniture Decor & 3-Stage Cat Adoption Shop | 📋 Live 3-Column Kanban Board (Auto-extracted) |
@@ -52,16 +52,16 @@
 | *11 Rich Themes (Sakura, Forest, Sunset Ocean, etc.), free starter turntable, kitten ➔ adult cat & 10 female hairstyles* | *Automatically parses session transcripts into live To Do / In Progress / Done cards* |
 
 ### 🏆 Quests & Details
-| 🏆 30 Challenge Badges & Title Book | 🔍 Agent Detail Drawer Panel (Tokens & Cost Stats) |
+| 🏆 40 Challenge Badges & Title Book | 🔍 Agent Detail Drawer Panel (Tokens & Cost Stats) |
 | :---: | :---: |
 | <img src="docs/screenshots/achievements.png" width="460" alt="Achievement System"> | <img src="docs/screenshots/panel.png" width="460" alt="Agent Detail Drawer"> |
 | *Earn coin rewards and developer EXP titles by completing milestones* | *Active tool, recent actions, today's tokens, and cache cost savings* |
 
-### 🪟 Desktop MiniWidget
-| 🪟 Desktop MiniWidget (3-Tier Responsive) | 🏝️ Ultra-Slim Dynamic Island (MiniBar) |
-| :---: | :---: |
-| <img src="docs/screenshots/widget.png" width="460" alt="Desktop MiniWidget"> | <img src="docs/screenshots/walk.png" width="460" alt="Shimeji Walk Mode"> |
-| *Desktop MiniWidget with loafing/cursor-swiping 🐱 Companion Cat + 3-tier scaling* | *Walk Mode with companion cat following & minime crouching to gently pet (hearts)* |
+### 🪟 Desktop MiniWidget · MiniBar · Walk Mode
+| 🪟 Desktop MiniWidget (Large · Medium · Small) | 🏝️ Ultra-Slim MiniBar | 🐾 Walk Mode |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/widget.png" width="300" alt="Desktop MiniWidget"> | <img src="docs/screenshots/minibar.png" width="300" alt="Ultra-Slim MiniBar"> | <img src="docs/screenshots/walk.png" width="300" alt="Shimeji Walk Mode"> |
+| *Loafing/cursor-swiping 🐱 Companion Cat on top of the monitor* | *A floating 44px pill — pick a session, jump to console, emergency stop, back to widget* | *Companion cat following & minime crouching to gently pet (hearts)* |
 
 ### 📱 Mobile Remote Monitoring & Approvals
 | 📱 Real-Time Mobile Office | 🔍 Pre-Approval Git Diff Review |
@@ -76,9 +76,9 @@
 ### 1. 🧑‍💻 Intuitive Multi-AI Session Visualization & Business Mode
 - **Multi-AI Platform Integration (Claude Code, Antigravity, Cursor, Windsurf, ChatGPT)**: Visualizes various AI tools as distinct pixel-art agents in a unified retro office without bouncing between terminals.
 - **Direct AI Window Focus & Instruction Delivery**: Send instructions from the virtual office directly into external AI windows with auto-focus and clipboard keystroke injection (`Ctrl+V` + `Enter`).
-- **Leak-Free Lightweight HTTP Streaming MCP Server (`/mcp`)**: Connects seamlessly to Antigravity, Cursor, and modern MCP clients via loopback HTTP (`http://127.0.0.1:47821/mcp`) with zero dangling background processes.
+- **Built-in MCP Server**: MCP-capable tools such as Claude Desktop, Cursor, Windsurf, and Antigravity report their progress to the office and pick up instructions sent from the office or your phone. Connect each with one button in Settings ([connection guide](#-claude-code--multi-ai-connection)).
 - **Real-Time Action Speech Bubbles**: Shows reading (`Read`), searching (`Grep/Glob`), writing code (`Edit/Write`), running commands (`Bash/PowerShell`), and web queries in clear speech bubbles.
-- **Modern Clean Dashboard (`Shortcut O`)**: Switch between the retro pixel office and an enterprise-ready card grid view with a unified dark background (`#0d0f17`).
+- **Modern Clean Dashboard**: Switch between the retro pixel office and an enterprise-ready card grid view with a unified dark background (`#0d0f17`) in ⚙️ Settings → 🏢 Display & Theme → Operation Mode.
 
 ### 2. 🎵 Cozy Coding BGM Player (Built-in 5 Tracks ⇄ YouTube Coding Music)
 - **5 Distinct Genres & 4-Minute Multi-Stage Narrative Progressions**:
@@ -88,21 +88,21 @@
   - `[ 4 ] Deep Orbit 🌌` (50 BPM / 04:00): Space Ambient (Warm space drone + crystalline interstellar chimes + 40Hz sub pulse & spatial clicks)
   - `[ 5 ] Pixel Arcade 🕹️` (138 BPM / 04:00): 16-Bit Retro Arcade (Chiptune arpeggios + 7.2Hz vibrato hero lead + slap bass)
 - **4-Stem Real-Time Stack Mixer**: Independently toggle Chords, Melody, Bass, and Drums on the fly.
-- **Curated Top 3 YouTube Coding Music**: Switch smoothly between procedural synth music and live YouTube coding streams with `[ Built-in ⇄ YouTube ]`.
+- **10 Popular YouTube Coding Tracks**: Pick from 10 high-view coding music tracks and switch with one click via `[ Built-in ⇄ YouTube ]`.
 - **Vertical Checklist & Quick Jump**: Check or uncheck songs with `✓` to include or exclude them from sequential playback, or click any track to jump instantly.
-- **Floating Mini Player**: Throttling-resistant offscreen/mini playback with a 140px bottom-right pill mode (`−`) and smart audio fallback.
+- **Bottom-Right Player Bar**: Volume and playlist at hand, collapsible into a small pill. Music also plays on the phone page.
 
 ### 3. 🛋️ Office Life, Cat Adoption & Whiteboard Kanban
 - **🪙 11 Background Themes & Office Decor Shop**: Transform your office with 11 themes (Cherry Blossom, Forest, Sunset Ocean, Midnight Library, 8-Bit Arcade, Nordic Snow, etc.), free starter LP turntable, beanbags, and arcade cabinets, with instant restoration to the default theme.
 - **🎨 10 Female Hairstyles & Custom Look Rolls**: Long straight, wavy curls, hippie perm, half-up, ribbons, twin tails, braids, and C-curls easily swappable via look roll (🎲).
 - **🐱 3-Stage Cat Evolution & Monitor Perch**: Adopt a kitten and watch it grow into a mischievous teen and majestic adult cat. Cats hop across desks and nap on top of monitors; petting them triggers purring and cute thought bubbles.
 - **📋 Live 3-Column Kanban Board**: Automatically parses session conversations into live To Do / In Progress / Done cards on the office whiteboard.
-- **🏆 30 Challenge Badges & Quest Book**: Unlock achievements for coin rewards and level up your developer title and EXP.
+- **🏆 40 Challenge Badges & Quest Book**: Unlock achievements for coin rewards and level up your developer title and EXP.
 - **☕ 24h Day/Night Lighting Cycle**: Dynamically syncs with your PC clock for natural transitions between bright morning, warm sunset, twilight, and focused night spotlights.
 
 ### 4. 🪟 Desktop MiniWidget & Dynamic Island
 - **Always-on-Top Floating Companion**: Monitor your primary agent in the corner of your screen even when editors or browsers are full-screen.
-- **3-Tier Responsive Scaling (Large 360px · Medium 300px · Small 260px)**: Fonts and buttons scale proportionally with an optimized, snappy combo switcher.
+- **3 Sizes (Large 360px · Medium 300px · Small 260px)**: ⚙️ Settings → 🪟 Desktop Widget → Widget size. Fonts and buttons shrink along with the width.
 - **Ultra-Slim Dynamic Island (MiniBar)**: Floats at the top as a 44px capsule that expands on hover with one-click terminal jump, emergency stop, and widget restore (`🪟` / `💼`) buttons.
 - **🐾 Shimeji Wide Walk Mode & 🐱⭐ Companion Cat System**:
   - Agents step away from their desks to freely roam the bottom of your screen with 10 healing motions (waving 👋, thinking 💡, humming 🎵, sipping coffee, sitting down, stretching, jumping) at a calm 13.5px/s pace.
@@ -111,32 +111,36 @@
   - **Monitor Top Companion Cat**: Loafs on top of the monitor, lies belly-down gazing into the screen, swipes with its paw following your mouse cursor, grooms, sleeps, and purrs when clicked!
   - **Walk Mode Petting Interaction (`pet_cat`)**: Minime occasionally pauses, crouches down, and **gently pets the purring cat** with happy squinting eyes, rosy blushing cheeks, and floating hearts (`💕`). Clicking on the walking cat also immediately triggers petting!
   - **Toolbar Headroom Optimization**: Window headroom expanded by +25px and toolbar refined into a sleek 28px pill capsule, ensuring the toolbar never obstructs minime's head.
-- **💡 25 Developer Memes Easter Egg**: Click to trigger humorous developer quotes wrapped into 2-line thought bubbles.
+- **💡 70 Developer Memes Easter Egg**: Press the widget's 💡 button, or let them appear on a set interval, as 2-line thought bubbles above the character.
 
 ### 5. 📱 Mobile Remote Control — Keep Work Moving While Away
 - **Zero-Setup Quick Connect**: Scan a QR code on your PC to immediately open the dashboard on your phone's browser (no login required).
 - **📱 Mobile Screen Rotation Optimization**: Auto-adapts viewport seamlessly when rotating between portrait and landscape modes without shrinking or UI distortion.
 - **🔍 Pre-Approval Git Diff Review**: When Claude requests permission to modify files, expand the unified diff (`+N`, `-N`) on your phone to inspect changes before tapping **[Approve]**.
-- **🎙️ Voice-to-Prompt Instructions**: Tap the microphone on mobile to dictate instructions; speech is transcribed in real-time and delivered to Claude.
+- **🎙️ Voice-to-Prompt Instructions**: Tap the microphone on mobile to dictate; your speech fills the input box and you tap Send to deliver it to Claude.
 - **Seamless Context Resumption**: Send a follow-up instruction to an idle session, and it wakes up in the exact same conversation context.
-- **❓ Multiple-Choice Answers & 🛑 Emergency Stop**: Tap buttons to answer questions directly, or safely halt runaway loops in 0.01 seconds.
+- **❓ Multiple-Choice Answers & 🛑 Emergency Stop**: Tap buttons to answer questions directly; if a task goes off the rails, 🛑 kills the running command and blocks the next tool call.
 - **🔒 End-to-End Encryption (AES-256-GCM)**: Relayed via Google Firebase free tier, but encrypted using a local key in the QR `#hash` that never touches any server.
 
 ### 6. ⚙️ Lightweight, Native Windows Performance
 - **Standalone Transparent Settings**: Right-click the system tray to open a lightweight 720×640 modal without loading the main dashboard.
 - **Zero-Idle CPU Footprint**: Efficient 0.7s delta parsing uses 0% CPU when sessions are idle.
-- **52 Passing Automated Unit Tests**: Complete xUnit test suite ensuring rendering, hook dispatch, encryption, virtual wide layout, and window mode switching integrity.
+- **81 Passing Automated Unit Tests**: xUnit tests cover transcript parsing, speech-bubble phrases, daily stats, widget placement, MCP, AI platform integration, and update checks.
 
 ---
 
 ## 🚀 Quick Start
 
-### 1. Download & Run (Recommended)
-1. Download the latest `ClaudePixelOffice-v*-win-x64.zip` from [Releases](https://github.com/jibong614/claude-pixel-office/releases).
-2. Extract the archive and launch `ClaudeOffice.exe`.
-3. On first launch, click **[Yes]** when prompted **"Connect to Claude Code?"** (recommended).
-4. Start a conversation in Claude Code as usual—an employee appears at a desk!
-5. *(Optional)* For mobile view: Tray right-click ⚙️ Settings → 📱 Phone → **[Turn On] → [Show QR]** and scan with your phone.
+### 1. Install & Run (Recommended)
+Pick whichever is easiest:
+- **One-click installer**: Download and run [ClaudePixelOffice-Setup.bat](https://jibong614.github.io/claude-pixel-office/ClaudePixelOffice-Setup.bat). It installs to `%LOCALAPPDATA%\ClaudePixelOffice` and adds Desktop & Start Menu shortcuts (no admin rights needed).
+- **One PowerShell line**: `irm https://jibong614.github.io/claude-pixel-office/install.ps1 | iex`
+- **Portable ZIP**: Download the latest `ClaudePixelOffice-v*-win-x64.zip` from [Releases](https://github.com/jibong614/claude-pixel-office/releases), extract it, and launch `ClaudeOffice.exe`.
+
+Then:
+1. On first launch, click **[Yes]** when prompted **"Connect to Claude Code?"** (recommended).
+2. Start a conversation in Claude Code as usual—an employee appears at a desk!
+3. *(Optional)* For mobile view: Tray right-click ⚙️ Settings → 📱 Mobile Remote → **[Turn On] → [Show QR]** and scan with your phone.
 
 > [!TIP]
 > - **Requirements**: Windows 10/11, [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (built into Windows 11; no .NET install required).
@@ -158,22 +162,27 @@ src\ClaudeOffice\bin\Release\net8.0-windows\ClaudeOffice.exe
 
 | Control | Action |
 |:---|:---|
-| **Click Employee** | Open detail drawer panel on the right (click again to close) |
-| **Double-Click / `Alt+1~9`** | **One-click jump** to the session's IDE or terminal window |
-| **`Shortcut O`** | Toggle between Pixel Office and Clean Business Dashboard |
-| **`Shortcut B`** | **Broadcast** an instruction to all active sessions simultaneously |
-| **`Shortcut N`** | Night Shift monitor & Morning briefing summary report |
-| **🪟 Button** | Toggle **Desktop MiniWidget** (switch to Dynamic Island via top-right pill) |
-| **🪙 / 🛋️ Button** | View coin balance and open the 7-item Office Decor Shop |
+| **Click Employee / `1`~`9`** | Open detail drawer panel on the right (click again to close) |
+| **Double-Click / `Alt+1~9` / `J`** | **One-click jump** to the session's IDE or terminal window (`J` = the selected employee) |
+| **`/`** | Quick search employees |
+| **`M`** | Toggle **Desktop MiniWidget** |
+| **`W`** | Toggle compact (list) view |
+| **`R`** | Work log (today's stats) |
+| **`B`** | **Broadcast** an instruction to all active sessions simultaneously |
+| **`N`** | Night Shift monitor & Morning briefing summary report |
+| **`S` / 🪙 Button** | Open the Furniture & Cat Shop |
+| **`A` / 🏆 Button** | View the 40-quest achievement & badge book |
 | **📋 Whiteboard** | Real-time session TODO Kanban board extracted from conversations |
-| **🏆 Button** | View the 30-quest achievement & badge book |
 | **🛑 Button** | Immediately terminate active tool process and trigger **Emergency Stop** |
 | **Tray Icon Right-Click** | Open **⚙️ Standalone Settings Window** / Toggle MiniWidget / Exit |
 
+> Switch between the Pixel Office and the Business Dashboard in ⚙️ Settings → 🏢 Display & Theme → **Operation Mode**.
+
 ---
 
-## 🔗 Claude Code Connection (Recommended)
+## 🔗 Claude Code & Multi-AI Connection
 
+### 1. Claude Code Hooks (Recommended)
 Selecting [Yes] to **"Connect to Claude Code?"** registers lightweight event hooks in your local `~/.claude/settings.json`.
 
 ```
@@ -188,14 +197,37 @@ Selecting [Yes] to **"Connect to Claude Code?"** registers lightweight event hoo
 - All communication stays within `127.0.0.1` loopback; if the app is closed, hooks exit silently without leaving errors in Claude Code.
 - Disconnecting cleanly removes only the added lines (an automated backup is preserved).
 
+### 2. Claude Desktop · Cursor · Windsurf · Antigravity (MCP)
+In ⚙️ Settings → ⚡ **AI & Integrations**, connect the tools you use and Claude Pixel Office is added to that tool's MCP config file (disconnect from the same place). Connected tools clock in to the office as employees.
+
+| Tool | How it connects | Config file |
+|:---|:---|:---|
+| Claude Desktop | `ClaudeOffice.exe --mcp` | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Cursor | `ClaudeOffice.exe --mcp` | `~/.cursor/mcp.json` |
+| Windsurf | `ClaudeOffice.exe --mcp` | `~/.codeium/windsurf/mcp_config.json` |
+| Google Antigravity | URL `http://127.0.0.1:47821/mcp` | `~/.gemini/config/mcp_config.json` |
+| ChatGPT, DeepSeek, etc. | No MCP — instructions are pasted into that app's window | — |
+
+- To add it by hand, use whichever shape the tool accepts. Claude Office must be running.
+  ```json
+  { "mcpServers": { "claude-pixel-office": { "command": "C:\\...\\ClaudeOffice.exe", "args": ["--mcp"] } } }
+  ```
+  ```json
+  { "mcpServers": { "claude-pixel-office": { "url": "http://127.0.0.1:47821/mcp" } } }
+  ```
+- **Tools provided**:
+  - `office_report_status`: report progress and status to the pixel office in real time
+  - `office_check_instruction`: pick up instructions sent from the office or your phone
+  - `office_get_status`: read the current office and employee status
+
 ---
 
 ## 📱 Mobile Remote Control (Optional)
 
-Open tray menu ⚙️ Settings → 📱 Phone → **[Turn On] → [Show QR]** to connect instantly.
+Open tray menu ⚙️ Settings → 📱 Mobile Remote → **[Turn On] → [Show QR]** to connect instantly.
 
 - **End-to-End Encryption (E2EE)**: Relayed via Firebase free tier, but summaries are locked with **AES-256-GCM** using a local key in the QR `#hash`, meaning the server and third parties can never read your data.
-- **Automatic Away Detection**: When your PC is idle for 30 seconds or the screen is locked (`Win+L`), Away mode turns on automatically so approvals and prompts reach your phone.
+- **Automatic Away Detection**: When your PC has no input for 3 minutes (adjustable) or the screen is locked (`Win+L`), or your phone page is open while the PC sits unused for 30 seconds, Away mode turns on by itself so approvals and prompts reach your phone. Touch the mouse or keyboard and it returns to the PC.
 - **Full Remote Management**: Review Git diffs, approve or reject tool runs, dictate prompts via voice, and trigger emergency stops from anywhere.
 - For technical architecture and details, see **[docs/MOBILE.md](docs/MOBILE.md)**.
 
@@ -209,11 +241,12 @@ src/ClaudeOffice/
   ├── Hooks/          Loopback hook receiver (HookServer), settings.json integration
   ├── Cloud/          Mobile summary encryption & Firebase relay integration
   ├── Remote/         Mobile prompt/approval/emergency stop hub (RemoteHub)
-  ├── WidgetWindow.cs Always-on-top transparent MiniWidget & Dynamic Island
+  ├── Mcp/            Built-in MCP server (McpServer), AI platform connections (AiPlatformManager), Claude Desktop guide window
+  ├── WidgetWindow.cs Always-on-top transparent MiniWidget · MiniBar · Walk Mode
   ├── SettingsWindow.cs Tray-exclusive 720×640 standalone transparent settings modal
   ├── MainWindow.xaml Main WebView2 host and tray management
-  └── wwwroot/        Pure HTML5 Canvas pixel rendering engine (office.js, office.css)
-tests/ClaudeOffice.Tests/ 71 automated unit tests (rendering, hooks, crypto, layout)
+  └── wwwroot/        Pure HTML5 Canvas pixel engine (office.js, office.css) · phone page · intro page · installer
+tests/ClaudeOffice.Tests/ 81 automated unit tests (transcript parsing, phrases, stats, widget placement, MCP)
 ```
 
 ---
@@ -222,7 +255,7 @@ tests/ClaudeOffice.Tests/ 71 automated unit tests (rendering, hooks, crypto, lay
 
 <details>
 <summary><b>Q. I don't see my employee in the office.</b></summary>
-Sessions whose last conversation exceeds the display period (default 12 hours) are hidden. Increase the display period to 24 hours, 3 days, or 7 days under Tray ⚙️ Settings → 👥 Employees.
+Sessions whose last conversation exceeds the display period (default 12 hours) are hidden. Increase the display period to 24 hours, 3 days, or 7 days under Tray ⚙️ Settings → 👥 Staff & Teams.
 </details>
 
 <details>
@@ -232,7 +265,7 @@ By default, closing hides the window to the system tray (🧑‍💻). To exit c
 
 <details>
 <summary><b>Q. Approvals are slow to appear or missing.</b></summary>
-Without the Claude Code connection, the app can only guess approvals from file write delays. Connecting via the 🔕 icon or Settings enables 0.01s real-time detection.
+Without the Claude Code connection, the app can only guess approvals from file write delays. Connecting via the 🔕 icon or ⚙️ Settings → ⚡ AI & Integrations → Claude Code connection detects them exactly and right away.
 </details>
 
 <details>
