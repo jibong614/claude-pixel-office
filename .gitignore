@@ -7,3 +7,7 @@ publish/
 # 무료 서버 규칙 배포(tools/deploy-rules.ps1 — firebase-tools 가 만드는 것)
 mobile/.firebase/
 mobile/*.log
+
+# 커밋 메시지 임시 파일(커밋할 때만 쓰고 저장소에는 두지 않는다)
+tools/commit_msg*.txt
+__pycache__/
