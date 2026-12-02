@@ -44,7 +44,6 @@ internal sealed class RemoteHub
     private readonly Dictionary<string, Said> _said = new(StringComparer.Ordinal);             // 세션 → 마지막 지시와 그 처리 상태
     private readonly Dictionary<string, Said> _replies = new(StringComparer.Ordinal);          // 세션 → Claude 의 마지막 답(Stop 훅이 알려 줌)
     private readonly Dictionary<string, DateTime> _nonces = new(StringComparer.Ordinal);       // 이미 처리한 휴대폰 메시지(같은 것을 두 번 받지 않게)
-    private readonly HashSet<string> _stopFlags = new(StringComparer.OrdinalIgnoreCase);        // 긴급 중단이 요청된 세션(PreToolUse 훅에서 도구 차단에 씀)
     private readonly Dictionary<string, string> _mcpProviders = new(StringComparer.OrdinalIgnoreCase); // 가상 세션 ID -> AI 제공자 (antigravity, claude-desktop 등)
     private bool _away;
     private DateTime _awaySinceUtc;
@@ -69,7 +68,10 @@ internal sealed class RemoteHub
     public event Action<string, string>? InstructionReceivedForExternalAi;
 
     /// <summary>원격 훅이 Claude Code 설정에 들어 있는지 — 없으면 원격은 꺼진 것.</summary>
-    public static bool Installed => HookSetup.IsRemoteInstalled();
+    public static bool Installed => InstalledForTest ?? HookSetup.IsRemoteInstalled();
+
+    /// <summary>단위 시험용 — 이 PC 의 실제 Claude Code 설정에 훅이 있는지와 상관없이 정한다(null 이면 실제 설정을 본다).</summary>
+    internal static bool? InstalledForTest { get; set; }
 
     public bool Away { get { lock (_lock) return _away; } }
 
@@ -92,16 +94,22 @@ internal sealed class RemoteHub
         _ => Task.FromResult(Array.Empty<byte>()),
     };
 
+    private static readonly TimeSpan SettleGrace = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// 도구 실행 전 알림(async 훅 — Claude 는 이 답을 기다리지 않는다). 터미널에서 이미 답한 질문·승인을 정리만 한다.
+    /// 긴급 중단은 이 알림이 아니라 중단 표시 파일을 보는 훅이 막는다(RequestStop).
+    /// </summary>
     private Task<byte[]> PreToolAsync(byte[] body)
     {
         if (!Installed || ParseHook(body) is not { } h) return Task.FromResult(Array.Empty<byte>());
-        bool stopRequested;
         List<Approval> toClear = [];
+        // 기다리지 않는 훅이라 이 알림이 바로 뒤의 승인 요청(PermissionRequest)보다 늦게 올 수 있다 — 방금 생긴 것은 그 도구 자신의 질문·승인일 수 있으니 남긴다
+        var before = DateTime.UtcNow - SettleGrace;
         lock (_lock)
         {
-            stopRequested = _stopFlags.Remove(h.Sid);
             // 새 도구가 실행되려 함: 이전 질문이나 완료된 다른 도구 승인은 터미널에서 이미 처리되었음
-            foreach (var (id, a) in _approvals.Where(kv => kv.Value.Sid == h.Sid && (kv.Value.Kind == "question" || kv.Value.Text != (h.ToolText ?? h.Tool))).ToList())
+            foreach (var (id, a) in _approvals.Where(kv => kv.Value.Sid == h.Sid && kv.Value.SinceUtc < before && (kv.Value.Kind == "question" || kv.Value.Text != (h.ToolText ?? h.Tool))).ToList())
             {
                 _approvals.Remove(id);
                 toClear.Add(a);
@@ -109,15 +117,40 @@ internal sealed class RemoteHub
         }
         foreach (var a in toClear) a.Tcs.TrySetResult(null);
         if (toClear.Count > 0) Notify();
-
-        if (stopRequested)
-        {
-            Log("pretool-stop", h.Sid, h.Tool ?? "-");
-            var msg = L.T("🛑 사용자가 모바일/미니위젯에서 긴급 작업 중단을 요청했습니다. 작업을 즉시 중단하고 대기하세요.",
-                          "🛑 The user requested an emergency stop from mobile/MiniWidget. Halt the task immediately and wait.");
-            return Task.FromResult(Encoding.UTF8.GetBytes(msg));
-        }
         return Task.FromResult(Array.Empty<byte>());
+    }
+
+    /// <summary>
+    /// 긴급 중단 표시 파일(세션마다)을 남긴다 — 다음 도구 실행 전에 중단 확인 훅이 보고, 안내를 Claude 에게 넘긴 뒤 지운다(한 번만).
+    /// 이 프로그램에 묻지 않는 훅이라 프로그램이 꺼져 있어도 Claude 가 기다리지 않는다.
+    /// </summary>
+    private static void SetStopFlag(string sid, string message)
+    {
+        if (HookSetup.StopFlagPath(sid) is not { } path) return;
+        try
+        {
+            Directory.CreateDirectory(HookSetup.StopFlagDir);
+            File.WriteAllText(path, message, new UTF8Encoding(false));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static void ClearStopFlag(string sid)
+    {
+        if (HookSetup.StopFlagPath(sid) is not { } path) return;
+        try { File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>남아 있는 중단 표시를 모두 지운다(앱을 켤 때·끌 때 — 꺼진 사이 남은 표시가 다음 대화의 첫 도구를 막지 않게).</summary>
+    public static void ClearAllStopFlags()
+    {
+        try
+        {
+            if (!Directory.Exists(HookSetup.StopFlagDir)) return;
+            foreach (var f in Directory.GetFiles(HookSetup.StopFlagDir)) File.Delete(f);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private async Task<byte[]> ListenAsync(byte[] body, CancellationToken gone)
@@ -126,9 +159,9 @@ internal sealed class RemoteHub
         Listener me;
         string? now = null;
         List<Approval> toClear = [];
+        ClearStopFlag(h.Sid);   // 답을 마쳤으니(Stop·SessionStart) 쓰이지 않은 중단 표시가 다음 대화를 막지 않게
         lock (_lock)
         {
-            _stopFlags.Remove(h.Sid);
             if (h.Event == "Stop" && !string.IsNullOrWhiteSpace(h.LastMessage))
                 _replies[h.Sid] = new Said(ToolCatalog.ClipMultiline(h.LastMessage.Trim(), MaxReply), DateTime.UtcNow, "reply");
 
@@ -388,14 +421,15 @@ internal sealed class RemoteHub
         if (changed) Notify();
     }
 
-    /// <summary>세션에 긴급 중단이 요청됨(휴대폰 🛑 또는 PC 🛑). 대기열을 비우고, 승인 대기 중이면 거절하며, 다음 도구 실행을 막는 플래그를 세운다.</summary>
+    /// <summary>세션에 긴급 중단이 요청됨(휴대폰 🛑 또는 PC 🛑). 대기열을 비우고, 승인 대기 중이면 거절하며, 다음 도구 실행을 막는 표시 파일을 남긴다.</summary>
     public void RequestStop(string sid)
     {
         if (string.IsNullOrEmpty(sid)) return;
+        SetStopFlag(sid, L.T("🛑 사용자가 모바일/미니위젯에서 긴급 작업 중단을 요청했습니다. 작업을 즉시 중단하고 대기하세요.",
+                             "🛑 The user requested an emergency stop from mobile/MiniWidget. Halt the task immediately and wait."));
         bool changed = false;
         lock (_lock)
         {
-            _stopFlags.Add(sid);
             if (_queued.Remove(sid)) changed = true;
             if (_said.TryGetValue(sid, out var s) && s.State == "queued")
             {
@@ -692,9 +726,9 @@ internal sealed class RemoteHub
     /// <summary>세션을 닫음(SessionEnd 훅) — 붙잡아 둔 훅·못 건넨 지시를 정리한다.</summary>
     public void OnSessionEnd(string sid)
     {
+        ClearStopFlag(sid);
         lock (_lock)
         {
-            _stopFlags.Remove(sid);
             if (_listeners.Remove(sid, out var l)) l.Tcs.TrySetResult(null);
             _queued.Remove(sid);
             _said.Remove(sid);

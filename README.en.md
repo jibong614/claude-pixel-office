@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/jibong614/claude-pixel-office?color=7c3aed&label=Release)](https://github.com/jibong614/claude-pixel-office/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4)](https://github.com/jibong614/claude-pixel-office)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)](https://dotnet.microsoft.com/download/dotnet/8.0)
-[![Tests](https://img.shields.io/badge/Tests-81%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
+[![Tests](https://img.shields.io/badge/Tests-99%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
 [![License](https://img.shields.io/github/license/jibong614/claude-pixel-office?color=green)](LICENSE)
 
 **See at a glance what Claude Code, Google Antigravity, Cursor, Windsurf, ChatGPT, and other AI coding assistants are doing — as a retro pixel-art office on Windows with direct instruction delivery.**  
@@ -123,9 +123,9 @@
 - **🔒 End-to-End Encryption (AES-256-GCM)**: Relayed via Google Firebase free tier, but encrypted using a local key in the QR `#hash` that never touches any server.
 
 ### 6. ⚙️ Lightweight, Native Windows Performance
-- **Standalone Transparent Settings**: Right-click the system tray to open a lightweight 720×640 modal without loading the main dashboard.
+- **Standalone Transparent Settings**: Right-click the system tray to open a lightweight 820×680 modal without loading the main dashboard.
 - **Zero-Idle CPU Footprint**: Efficient 0.7s delta parsing uses 0% CPU when sessions are idle.
-- **81 Passing Automated Unit Tests**: xUnit tests cover transcript parsing, speech-bubble phrases, daily stats, widget placement, MCP, AI platform integration, and update checks.
+- **99 Passing Automated Unit Tests**: xUnit tests cover transcript parsing, speech-bubble phrases, daily stats, widget placement, MCP, AI platform integration, and update checks.
 
 ---
 
@@ -138,7 +138,7 @@ Pick whichever is easiest:
 - **Portable ZIP**: Download the latest `ClaudePixelOffice-v*-win-x64.zip` from [Releases](https://github.com/jibong614/claude-pixel-office/releases), extract it, and launch `ClaudeOffice.exe`.
 
 Then:
-1. On first launch, click **[Yes]** when prompted **"Connect to Claude Code?"** (recommended).
+1. On first launch it **connects to Claude Code automatically** (to turn it off: ⚙️ Settings → ⚡ AI & Integrations → Claude Code connection).
 2. Start a conversation in Claude Code as usual—an employee appears at a desk!
 3. *(Optional)* For mobile view: Tray right-click ⚙️ Settings → 📱 Mobile Remote → **[Turn On] → [Show QR]** and scan with your phone.
 
@@ -183,7 +183,7 @@ src\ClaudeOffice\bin\Release\net8.0-windows\ClaudeOffice.exe
 ## 🔗 Claude Code & Multi-AI Connection
 
 ### 1. Claude Code Hooks (Recommended)
-Selecting [Yes] to **"Connect to Claude Code?"** registers lightweight event hooks in your local `~/.claude/settings.json`.
+On first launch the app registers these lightweight event hooks in your local `~/.claude/settings.json` (if you disconnect in Settings, they are not added back).
 
 ```
 ~/.claude/settings.json
@@ -243,10 +243,10 @@ src/ClaudeOffice/
   ├── Remote/         Mobile prompt/approval/emergency stop hub (RemoteHub)
   ├── Mcp/            Built-in MCP server (McpServer), AI platform connections (AiPlatformManager), Claude Desktop guide window
   ├── WidgetWindow.cs Always-on-top transparent MiniWidget · MiniBar · Walk Mode
-  ├── SettingsWindow.cs Tray-exclusive 720×640 standalone transparent settings modal
+  ├── SettingsWindow.cs Tray-exclusive 820×680 standalone transparent settings modal
   ├── MainWindow.xaml Main WebView2 host and tray management
   └── wwwroot/        Pure HTML5 Canvas pixel engine (office.js, office.css) · phone page · intro page · installer
-tests/ClaudeOffice.Tests/ 81 automated unit tests (transcript parsing, phrases, stats, widget placement, MCP)
+tests/ClaudeOffice.Tests/ 99 automated unit tests (transcript parsing, phrases, stats, widget placement, MCP)
 ```
 
 ---

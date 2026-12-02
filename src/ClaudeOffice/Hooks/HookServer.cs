@@ -19,9 +19,12 @@ namespace ClaudeOffice.Hooks;
 /// </summary>
 internal sealed class HookServer : IDisposable
 {
+    /// <summary>실제 Claude Office 가 쓰는 훅 포트.</summary>
+    public const int DefaultPort = 47821;
+
     /// <summary>훅 포트. CLAUDEOFFICE_HOOK_PORT 는 점검용(실제로 켜 둔 Claude Office 와 겹치지 않게 시험할 때).</summary>
     public static readonly int Port =
-        int.TryParse(Environment.GetEnvironmentVariable("CLAUDEOFFICE_HOOK_PORT"), out var p) && p is > 1024 and < 65536 ? p : 47821;
+        int.TryParse(Environment.GetEnvironmentVariable("CLAUDEOFFICE_HOOK_PORT"), out var p) && p is > 1024 and < 65536 ? p : DefaultPort;
 
     private const int MaxHeaderBytes = 16 * 1024;
     private const int MaxBodyBytes = 16 * 1024 * 1024;   // Write 도구로 큰 파일을 쓰면 그 내용이 통째로 실려 온다

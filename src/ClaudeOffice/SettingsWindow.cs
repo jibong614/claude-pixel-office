@@ -58,10 +58,10 @@ internal sealed class SettingsWindow : Window
         _onMessage = onMessage;
 
         Title = L.T("설정 — Claude Office", "Settings — Claude Office");
-        Width = 720;
-        Height = 640;
-        MinWidth = 720;
-        MinHeight = 640;
+        Width = 820;    // 2026-12-01 720 → 820(높이 640 → 680): 설명·버튼 글자가 덜 접히게
+        Height = 680;
+        MinWidth = 820;
+        MinHeight = 680;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;

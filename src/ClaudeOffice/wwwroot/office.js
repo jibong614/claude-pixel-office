@@ -14,7 +14,7 @@
  */
 
 // 이 화면 파일의 버전 — csproj 의 <Version> 과 같아야 한다(다르면 빌드가 멈춘다). 휴대폰 화면이 최신인지 설정 맨 위에 보여 준다
-const PAGE_VERSION = '1.9.49';
+const PAGE_VERSION = '1.9.52';
 
 // ───────────────────────────── 연결 ─────────────────────────────
 
@@ -1324,6 +1324,11 @@ function looks(id) {
 const canvas = document.getElementById('office');
 const ctx = canvas.getContext('2d');
 const hudEl = document.getElementById('hud');
+// 넓은 화면의 비즈니스 모드는 사무실 머리가 상단 표시(#hud)와 같은 줄에 온다 — 그 폭을 알려 머리 오른쪽을 비우게(office.css --hud-w).
+// 버튼이 숨겨지거나 검색칸이 열려 폭이 바뀔 때마다 따라간다
+if (hudEl && typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => document.body.style.setProperty('--hud-w', innerWidth <= 600 ? '0px' : `${hudEl.offsetWidth}px`)).observe(hudEl);
+}
 const art = document.createElement('canvas');
 const g = art.getContext('2d');
 
@@ -10499,7 +10504,8 @@ function renderNewsList() {
     titleCol.className = 'nb-col nb-title-col';
     const titleTxt = document.createElement('span');
     titleTxt.className = 'news-title-txt';
-    titleTxt.textContent = T(news.title, news.enTitle);
+    // "Antigravity·Cursor·Windsurf" 처럼 가운뎃점으로 이은 긴 낱말은 줄을 바꿀 자리가 없어 글자 중간에서 끊긴다 — 점 뒤에서 바꿀 수 있게(보이지 않는 공백)
+    titleTxt.textContent = T(news.title, news.enTitle).replace(/·/g, '·​');
     const arrow = document.createElement('span');
     arrow.className = 'news-item-arrow';
     arrow.textContent = '▶';
@@ -12435,10 +12441,10 @@ function renderShopModal() {
         btn.disabled = true;
       } else {
         if (placed) {
-          setPixelContent(btn, T('🛋️ 배치 중 (보관하기)', '🛋️ Placed (Store)'));
+          setTwoLine(btn, T('🛋️ 배치 중 (보관하기)', '🛋️ Placed (Store)'));
           btn.title = T('클릭 시 가구를 보관함에 넣습니다 (사무실에서 치움)', 'Click to store in inventory (hide from office)');
         } else {
-          setPixelContent(btn, T('📦 보관함 (배치하기)', '📦 Stored (Place)'));
+          setTwoLine(btn, T('📦 보관함 (배치하기)', '📦 Stored (Place)'));
           btn.title = T('클릭 시 가구를 사무실에 다시 배치합니다', 'Click to place in office');
         }
         btn.disabled = false;
@@ -12598,8 +12604,9 @@ function renderAchieveModal() {
   const pct = Math.round((totalAchievedCount / ALL_ACHIEVEMENTS.length) * 100);
   if (sumEl) {
     sumEl.textContent = T(
-      `도전 과제 ${ALL_ACHIEVEMENTS.length}개 중 ${totalAchievedCount}개 달성 (${pct}%) · 획득 보너스 +${totalBonusExp} EXP`,
-      `Challenges: ${totalAchievedCount}/${ALL_ACHIEVEMENTS.length} Completed (${pct}%) · +${totalBonusExp} Bonus EXP`
+      // 숫자와 단위 사이는 줄바꿈 안 되는 공백( ) — 좁은 화면에서 "+1150 / EXP" 처럼 갈리지 않게
+      `도전 과제 ${ALL_ACHIEVEMENTS.length}개 중 ${totalAchievedCount}개 달성 (${pct}%) · 획득 보너스 +${totalBonusExp} EXP`,
+      `Challenges: ${totalAchievedCount}/${ALL_ACHIEVEMENTS.length} Completed (${pct}%) · +${totalBonusExp} Bonus EXP`
     );
   }
 
@@ -14506,6 +14513,23 @@ function elem(tag, cls, text) {
   return e;
 }
 
+/**
+ * "출근 중 (대기 중)" 처럼 "앞 (뒤)" 꼴 이름표를 두 줄로 — 윗줄 "출근 중", 아랫줄 "(대기 중)", 줄마다 가운데(office.css .lines2).
+ * 좁은 버튼·배지에서 줄이 아무 데서나 바뀌어 "(대기 / 중)" 처럼 흐트러지지 않게. 괄호 꼴이 아니면 한 줄 그대로.
+ */
+function setTwoLine(el, text) {
+  const m = /^(.+?)\s+(\([^()]+\))$/.exec(String(text ?? ''));
+  if (!m) {
+    setPixelContent(el, String(text ?? ''));
+    return el;
+  }
+  el.textContent = '';
+  const box = elem('span', 'lines2');
+  box.append(elem('span', 'l1', m[1]), elem('span', 'l2', m[2]));
+  el.append(box);
+  return el;
+}
+
 // 형식마다 조작부를 줄에 붙이고 "값을 다시 그리는 함수"를 돌려준다.
 // 줄은 한 번만 만들고 이후엔 값만 고친다(스냅샷마다 다시 만들면 누르는 도중에 버튼이 바뀌어 클릭이 사라진다).
 const RENDER = {
@@ -14787,7 +14811,7 @@ const RENDER = {
     const isWrap = it.wrap || (it.options && it.options.length > 4);
     const seg = elem('div', 'seg' + (isWrap ? ' seg-wrap' : ''));
     const buttons = it.options.map(([value, label]) => {
-      const b = elem('button', '', label);
+      const b = setTwoLine(elem('button', ''), label);   // "야근 (차분한 야경 조명)" → 두 줄
       b.addEventListener('click', () => it.set(value));
       seg.append(b);
       return [value, b];
@@ -15267,7 +15291,7 @@ const RENDER = {
           badgeClass = 'ai-badge-ready';
           badgeText = T('웹훅 지원', 'Webhook Ready');
         }
-        const badge = elem('span', 'ai-badge-status ' + badgeClass, badgeText);
+        const badge = setTwoLine(elem('span', 'ai-badge-status ' + badgeClass), badgeText);   // "🟢 출근 중" / "(대기 중 ✨)"
         right.append(badge);
 
         if (activeSess) {
@@ -17423,6 +17447,7 @@ function updateMainBgmBar() {
   const settingsCovering = sModal && !sModal.hidden;
   const shouldShow = !SETTINGS_WINDOW && !WIDGET_WINDOW && !settingsCovering && lofiBgmState.showMainBar && !widgetOn();
   bgmMainAnchor.hidden = !shouldShow;
+  document.body.classList.toggle('bgm-bar-on', shouldShow);   // 좁은 화면에서 서랍 끝에 플레이어 높이만큼 빈 곳을 둔다(office.css)
   if (!shouldShow) return;
 
   const isYt = lofiBgmState.source === 'youtube';

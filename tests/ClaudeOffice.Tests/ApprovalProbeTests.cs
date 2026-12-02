@@ -42,6 +42,36 @@ public class ApprovalProbeTests
     [Fact]
     public async Task RemoteHub_SettleApprovals_ClearsCompletedQuestion()
     {
+        // 이 PC 의 실제 ~/.claude/settings.json 에 원격 훅이 있는지에 따라 결과가 달라지지 않게
+        ClaudeOffice.Remote.RemoteHub.InstalledForTest = true;
+        try { await SettleApprovalsCore(); }
+        finally { ClaudeOffice.Remote.RemoteHub.InstalledForTest = null; }
+    }
+
+    // 정리 알림은 기다리지 않는(async) 훅이라 그 도구의 승인 요청보다 늦게 올 수 있다 — 방금 만든 휴대폰 질문을 지우면 안 된다
+    [Fact]
+    public async Task RemoteHub_LateSettle_KeepsJustCreatedQuestion()
+    {
+        ClaudeOffice.Remote.RemoteHub.InstalledForTest = true;
+        try
+        {
+            var hub = new ClaudeOffice.Remote.RemoteHub(null);
+            hub.SetPet(true, "sess-2");
+            var ask = """{"hook_event_name":"PermissionRequest","session_id":"sess-2","tool_name":"AskUserQuestion","tool_input":{"question":"늦은 정리 시험?"}}""";
+            _ = hub.HandleAsync("approve", System.Text.Encoding.UTF8.GetBytes(ask), default);
+            await Task.Delay(50);
+            Assert.Contains("질문에 답해주세요", hub.StateJson());
+
+            var lateSettle = """{"hook_event_name":"PreToolUse","session_id":"sess-2","tool_name":"AskUserQuestion","tool_input":{"question":"늦은 정리 시험?"}}""";
+            await hub.HandleAsync("pretool", System.Text.Encoding.UTF8.GetBytes(lateSettle), default);
+
+            Assert.Contains("질문에 답해주세요", hub.StateJson());
+        }
+        finally { ClaudeOffice.Remote.RemoteHub.InstalledForTest = null; }
+    }
+
+    private static async Task SettleApprovalsCore()
+    {
         var hub = new ClaudeOffice.Remote.RemoteHub(null);
         hub.SetPet(true, "sess-1");
 

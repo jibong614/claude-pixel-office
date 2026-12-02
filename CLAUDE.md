@@ -42,6 +42,8 @@ Claude Code 세션을 미니어처 픽셀 사무실로 보여 주는 Windows 프
   훅 시험은 `claude -p --settings <임시파일> --no-session-persistence` 나 `watchtest --setup`(복사본 폴더)으로 한다.
   앱으로 훅·휴대폰 지시를 시험할 때는 `CLAUDE_CONFIG_DIR`(임시 설정 폴더)과 `CLAUDEOFFICE_HOOK_PORT`(예: 47899)를 함께 바꿔 실제 앱(47821)·실제 설정과 겹치지 않게 한다.
   시험용 `claude` 의 기록이 실제 `~/.claude/projects` 에 남지 않게 한다(정션으로 잇지 말 것).
+  **시험용 `claude` 에 실제 로그인 정보(`~/.claude/.credentials.json`)를 복사해 쓰지 않는다** — 토큰이 갱신되며 원래 파일의 토큰이 무효가 되어 사용자의 Claude Code 로그인이 풀린다.
+  Git Bash 가 있는 PC 에서 PowerShell 판 훅을 시험하려면 `CLAUDEOFFICE_HOOK_SHELL=powershell`.
 - 훅 명령 글자(`HookSetup` 의 원격 명령)를 바꾸면 이미 연결한 사용자는 앱을 켤 때 `UpgradeRemote` 가 새 명령으로 바꿔 끼운다(같은 포트의 Claude Office 줄만).
   명령이 조금만 달라도 모두 다시 쓰이므로 꼭 필요할 때만 바꾸고, Git Bash 판과 PowerShell 판을 함께 고쳐 둘 다 시험한다.
 - 견본 데이터·스크린샷·주석 예시에는 실제 회사·프로젝트·세션 이름을 쓰지 않는다(가상의 이름 acme 등).

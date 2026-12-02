@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/jibong614/claude-pixel-office?color=7c3aed&label=Release)](https://github.com/jibong614/claude-pixel-office/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4)](https://github.com/jibong614/claude-pixel-office)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)](https://dotnet.microsoft.com/download/dotnet/8.0)
-[![Tests](https://img.shields.io/badge/Tests-81%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
+[![Tests](https://img.shields.io/badge/Tests-99%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
 [![License](https://img.shields.io/github/license/jibong614/claude-pixel-office?color=green)](LICENSE)
 
 **Claude Code뿐만 아니라 Google Antigravity, Cursor, Windsurf, ChatGPT 등 다양한 AI 코딩 어시스턴트가 지금 무엇을 하는지, 내 승인을 기다리는지 — 레트로 픽셀 사무실로 한눈에 모니터링하고 직접 지시하는 Windows 데스크탑 동반자입니다.**  
@@ -122,9 +122,9 @@
 - **🔒 종단간 암호화 (AES-256-GCM)**: 무료 중계 서버를 거치지만 브라우저 로컬 키로 암호화되므로 서버나 제3자가 내용을 절대 열람할 수 없습니다.
 
 ### 6. ⚙️ 가볍고 견고한 네이티브 Windows 앱
-- **트레이 단독 투명 설정창**: 작업표시줄 트레이 메뉴 우클릭 시 메인 대시보드 로딩 없이 720×640 단독 투명 모달만 가볍게 팝업됩니다.
+- **트레이 단독 투명 설정창**: 작업표시줄 트레이 메뉴 우클릭 시 메인 대시보드 로딩 없이 820×680 단독 투명 모달만 가볍게 팝업됩니다.
 - **초경량 백그라운드 상주**: 0.7초 차분(Delta) 파일 파싱으로 유휴 시 CPU 점유율 0% 유지.
-- **81개 자동화 단위 테스트 전원 통과**: xUnit 으로 대화 기록 해석, 말풍선 문구, 오늘 통계, 위젯 배치, MCP, AI 플랫폼 연동, 업데이트 확인을 검사합니다.
+- **99개 자동화 단위 테스트 전원 통과**: xUnit 으로 대화 기록 해석, 말풍선 문구, 오늘 통계, 위젯 배치, MCP, AI 플랫폼 연동, 업데이트 확인을 검사합니다.
 
 ---
 
@@ -137,7 +137,7 @@
 - **포터블 ZIP**: [Releases](https://github.com/jibong614/claude-pixel-office/releases)에서 최신 `ClaudePixelOffice-v*-win-x64.zip`을 받아 압축을 풀고 `ClaudeOffice.exe`를 실행합니다.
 
 설치한 다음에는
-1. 첫 실행 시 **"Claude Code와 연결할까요?"** 팝업에서 **[예]**를 누릅니다 (권장).
+1. 처음 실행하면 Claude Code와 **저절로 연결**됩니다(끄려면 ⚙️ 설정 → ⚡ AI & MCP 연동 → Claude Code 연결).
 2. 평소처럼 터미널에서 Claude Code로 대화를 시작하면 사무실 책상에 직원이 나타납니다!
 3. *(선택)* 휴대폰으로 보려면: 트레이 우클릭 ⚙️ 설정 → 📱 휴대폰 원격 → **[켜기] → [QR 보기]** 스캔.
 
@@ -182,7 +182,7 @@ src\ClaudeOffice\bin\Release\net8.0-windows\ClaudeOffice.exe
 ## 🔗 Claude Code & 멀티 AI 연결 안내
 
 ### 1. Claude Code 터미널 훅 연동 (권장)
-처음 실행 시 **"Claude Code와 연결할까요?"**에 [예]를 선택하면, 로컬 `~/.claude/settings.json`에 안전한 이벤트 훅을 등록합니다.
+처음 실행하면 로컬 `~/.claude/settings.json`에 아래 이벤트 훅을 저절로 등록합니다(설정에서 연결을 끊으면 다시 넣지 않습니다).
 
 ```
 ~/.claude/settings.json
@@ -242,10 +242,10 @@ src/ClaudeOffice/
   ├── Remote/         모바일 지시/승인/비상정지 중계 허브(RemoteHub)
   ├── Mcp/            내장 MCP 서버(McpServer), AI 플랫폼 연결(AiPlatformManager), Claude 데스크톱 연결 안내 창
   ├── WidgetWindow.cs 항상 위 투명 바탕화면 미니위젯 · 미니바 · 산책 모드
-  ├── SettingsWindow.cs 트레이 전용 720×640 단독 투명 설정 윈도우
+  ├── SettingsWindow.cs 트레이 전용 820×680 단독 투명 설정 윈도우
   ├── MainWindow.xaml 메인 WebView2 호스트 및 트레이 아이콘 관리
   └── wwwroot/        순수 HTML5 Canvas 픽셀 엔진 (office.js, office.css) · 휴대폰 페이지 · 소개 페이지 · 설치기
-tests/ClaudeOffice.Tests/ 81개 자동화 단위 테스트 (기록 해석, 말풍선, 통계, 위젯 배치, MCP)
+tests/ClaudeOffice.Tests/ 99개 자동화 단위 테스트 (기록 해석, 말풍선, 통계, 위젯 배치, MCP)
 ```
 
 ---

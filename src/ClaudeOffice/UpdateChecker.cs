@@ -66,7 +66,7 @@ internal sealed class UpdateChecker : IDisposable
         if (Interlocked.Exchange(ref _running, 1) == 1) return;
         try
         {
-            _ = SendHeartbeatAsync();
+            if (!App.Offscreen) _ = SendHeartbeatAsync();   // 화면 밖 시험 앱은 데이터 폴더가 매번 새것이라 가짜 사용자로 집계된다
 
             using var resp = await _http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest", _cts.Token);
             if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) { Error = null; Latest = null; }   // 아직 릴리스가 없음

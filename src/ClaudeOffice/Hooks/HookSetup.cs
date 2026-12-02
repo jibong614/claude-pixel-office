@@ -10,7 +10,8 @@ namespace ClaudeOffice.Hooks;
 
 /// <summary>
 /// Claude Code 전역 설정(~/.claude/settings.json)에 Claude Office 훅을 넣고 뺀다.
-/// 전역 설정이라 화면의 🔔 버튼 → 확인 창을 거쳐서만 부른다(이미 연결한 원격 훅을 새 버전 명령으로 바꾸는 UpgradeRemote 만 묻지 않는다).
+/// 앱을 켜면 묻지 않고 연결한다(1.9.16, 사용자 결정 — 2026-12-01 다시 확인). 사용자가 설정에서 끊었으면(HooksDisabledByUser) 다시 넣지 않고,
+/// 손으로 연결·끊기(ToggleHooks)는 확인 창을 거친다. 새 버전 명령으로 바꾸는 UpgradeRemote 는 이 포트를 가리키는 우리 줄만 고친다.
 ///
 /// 훅을 "type: http" 대신 명령으로 거는 이유: http 훅은 이 프로그램이 꺼져 있으면 연결 실패를
 /// 도구를 쓸 때마다 "hook error" 알림으로 대화창에 남긴다. 명령 끝에 exit 0 을 붙이면 꺼져 있어도 조용히 지나간다.
@@ -32,7 +33,8 @@ internal static class HookSetup
         ("PermissionRequest", "approve"),   // 자리 비움이면 휴대폰에서 승인·거절
         ("Stop", "listen"),                 // 답을 마치면 휴대폰 지시를 기다린다
         ("SessionStart", "listen"),         // 막 연 세션도(아직 한 번도 답하지 않았어도) 지시를 받게
-        ("PreToolUse", "pretool"),          // 도구 실행 전 긴급 중단 플래그 검사 (중단 시 exit 2로 중지)
+        ("PreToolUse", "stop"),             // 도구 실행 전 긴급 중단 표시 파일 확인(있으면 exit 2 로 막음) — 이 프로그램에 묻지 않는다
+        ("PreToolUse", "settle"),           // 도구 실행 전 알림(기다리지 않음): 터미널에서 이미 답한 질문·승인을 휴대폰에서 지운다
     };
 
     // 승인 창·알림은 Claude가 기다릴 이유가 없으니 백그라운드(async)로 보낸다.
@@ -158,21 +160,51 @@ internal static class HookSetup
         $"exit 0 {RemoteMarker}";
 
     /// <summary>
-    /// 도구 실행 전 확인(bash): 긴급 중단 플래그가 서 있으면 중단 안내를 stderr 로 내보내고 종료 코드 2(도구 실행 즉시 차단).
-    /// 꺼져 있거나 중단 플래그가 없으면 exit 0 으로 조용히 진행.
+    /// 긴급 중단 표시 폴더(세션마다 파일 하나, 안에는 Claude 에게 보일 안내). 중단 확인 훅은 도구를 쓸 때마다 Claude 가 기다리며 도는데,
+    /// 예전처럼 이 프로그램에 물으면(curl) 꺼져 있을 때 연결 실패까지 도구마다 약 2.2초가 늘었다(2026-12-01 실측) → 파일만 본다.
+    /// 훅 명령은 환경 변수 LOCALAPPDATA 로 같은 곳을 찾는다. 포트별로 나눠 점검용 포트로 켠 시험 앱과 섞이지 않게 한다.
     /// </summary>
-    private static string RemotePreToolBash =>
-        $"out=$(curl -sf -m 2 -H \"Content-Type: application/json\" -H \"X-ClaudeOffice-Token: {Token}\" --data-binary @- http://127.0.0.1:{HookServer.Port}/remote/pretool 2>/dev/null); " +
-        "if [ $? -eq 0 ] && [ -n \"$out\" ]; then printf '%s' \"$out\" >&2; exit 2; fi; " +
-        $"exit 0 {RemoteMarker}";
+    public static string StopFlagDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeOffice", $"stop-{HookServer.Port}");
 
     /// <summary>
-    /// 도구 실행 전 확인(PowerShell). 한글 안내 바이트(UTF-8) 그대로 stderr 에 쓰고 exit 2.
+    /// 세션의 중단 표시 파일. 세션 ID 가 훅 명령이 알아보는 글자(영숫자·_·-)가 아니거나 Windows 장치 이름(CON·NUL 등)이면 null
+    /// — 휴대폰이 보낸 ID 로 다른 곳이나 장치를 열지 않게.
     /// </summary>
-    private static string RemotePreToolPowerShell =>
-        "try { $m = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($m); $b = $m.ToArray(); " +
-        $"$r = Invoke-WebRequest -UseBasicParsing -Method Post -Uri http://127.0.0.1:{HookServer.Port}/remote/pretool -ContentType 'application/json' -Headers @{{'X-ClaudeOffice-Token'='{Token}'}} -Body $b -TimeoutSec 2; " +
-        "$o = $r.RawContentStream.ToArray(); if ($o.Length -gt 0) { $e = [Console]::OpenStandardError(); $e.Write($o, 0, $o.Length); $e.Flush(); exit 2 } " +
+    public static string? StopFlagPath(string? sid) =>
+        sid is { Length: > 0 and <= 128 } && sid.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') && !DeviceNames.Contains(sid)
+            ? Path.Combine(StopFlagDir, sid) : null;
+
+    private static readonly HashSet<string> DeviceNames = new(
+        new[] { "CON", "PRN", "AUX", "NUL" }.Concat(Enumerable.Range(1, 9).SelectMany(i => new[] { $"COM{i}", $"LPT{i}" })),
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 긴급 중단 확인(bash): 입력에서 세션 ID → 표시 파일이 있으면 안내를 stderr 로 내보내고 표시를 지운 뒤 종료 코드 2
+    /// (도구 실행을 막음 — Claude 가 안내를 받고 멈춘다). 없으면 exit 0. 입력은 cat 으로 읽는다 — bash 의 read 는 파이프를 한 바이트씩 읽어
+    /// Write·Edit 로 큰 파일을 다룰 때(입력에 내용이 통째로 실림) 2MB 에 3.4초가 걸렸다(검토 실측). 나머지는 bash 안에서만.
+    /// </summary>
+    private static string RemoteStopBash =>
+        "in=$(cat); re='\"session_id\"[[:space:]]*:[[:space:]]*\"([0-9A-Za-z_-]+)\"'; [[ $in =~ $re ]] || exit 0; " +
+        $"d=${{LOCALAPPDATA//\\\\//}}; f=\"$d/ClaudeOffice/stop-{HookServer.Port}/${{BASH_REMATCH[1]}}\"; [ -f \"$f\" ] || exit 0; " +
+        $"IFS= read -r -d '' m < \"$f\"; rm -f \"$f\"; printf '%s' \"$m\" >&2; exit 2 {RemoteMarker}";
+
+    /// <summary>긴급 중단 확인(PowerShell). 안내는 파일의 바이트(UTF-8) 그대로 stderr 에 쓴다.</summary>
+    private static string RemoteStopPowerShell =>
+        "try { $m = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($m); " +
+        "if ([Text.Encoding]::UTF8.GetString($m.ToArray()) -match '\"session_id\"\\s*:\\s*\"([0-9A-Za-z_-]+)\"') { " +
+        $"$f = Join-Path $env:LOCALAPPDATA \"ClaudeOffice\\stop-{HookServer.Port}\\$($Matches[1])\"; " +
+        "if ([IO.File]::Exists($f)) { $b = [IO.File]::ReadAllBytes($f); [IO.File]::Delete($f); $e = [Console]::OpenStandardError(); $e.Write($b, 0, $b.Length); $e.Flush(); exit 2 } } " +
+        $"}} catch {{}}; exit 0 {RemoteMarker}";
+
+    /// <summary>도구 실행 전 알림(bash, async — Claude 가 기다리지 않음). 새 도구가 시작되니 터미널에서 이미 답한 질문·승인을 휴대폰에서 지우라고 알린다.</summary>
+    private static string RemoteSettleBash =>
+        $"curl -s -o /dev/null -m 2 -H \"Content-Type: application/json\" -H \"X-ClaudeOffice-Token: {Token}\" --data-binary @- http://127.0.0.1:{HookServer.Port}/remote/pretool 2>/dev/null; exit 0 {RemoteMarker}";
+
+    /// <summary>도구 실행 전 알림(PowerShell, async).</summary>
+    private static string RemoteSettlePowerShell =>
+        "try { $m = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($m); " +
+        $"Invoke-WebRequest -UseBasicParsing -Method Post -Uri http://127.0.0.1:{HookServer.Port}/remote/pretool -ContentType 'application/json' -Headers @{{'X-ClaudeOffice-Token'='{Token}'}} -Body $m.ToArray() -TimeoutSec 2 | Out-Null " +
         $"}} catch {{}}; exit 0 {RemoteMarker}";
 
     /// <summary>
@@ -181,6 +213,8 @@ internal static class HookSetup
     /// </summary>
     public static string? FindGitBash()
     {
+        // 시험용: Git Bash 가 있는 PC 에서도 PowerShell 명령을 넣어 실제 Claude Code 로 시험한다
+        if (string.Equals(Environment.GetEnvironmentVariable("CLAUDEOFFICE_HOOK_SHELL"), "powershell", StringComparison.OrdinalIgnoreCase)) return null;
         if (Environment.GetEnvironmentVariable("CLAUDE_CODE_GIT_BASH_PATH") is { Length: > 0 } env && File.Exists(env)) return env;
 
         foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
@@ -225,7 +259,9 @@ internal static class HookSetup
                 var hooks = root["hooks"] as JsonObject;
                 bool Has(string ev, Func<JsonNode?, bool> kind) =>
                     hooks?[ev] is JsonArray groups && groups.Any(g => g is JsonObject o && o["hooks"] is JsonArray hs && hs.Any(kind));
-                _cached = (Events.All(e => Has(e.Event, IsMonitor)), RemoteEvents.All(e => Has(e.Event, IsRemote)));
+                // PreToolUse 에는 우리 줄이 둘(중단 확인 = 동기, 정리 알림 = async) — 하나만 있는 반쪽 설치도 알아보게 따로 확인한다
+                _cached = (Events.All(e => Has(e.Event, IsMonitor)),
+                           RemoteEvents.All(e => Has(e.Event, h => IsRemote(h) && e.Kind switch { "settle" => IsAsync(h), "stop" => !IsAsync(h), _ => true })));
                 _cachedWriteUtc = fi.LastWriteTimeUtc;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
@@ -268,8 +304,6 @@ internal static class HookSetup
         bool bash = FindGitBash() != null;
         foreach (var (ev, kind) in RemoteEvents)
         {
-            bool listen = kind == "listen";
-            bool pretool = kind == "pretool";
             var handler = new JsonObject
             {
                 ["type"] = "command",
@@ -277,43 +311,71 @@ internal static class HookSetup
                 {
                     (true, "listen") => RemoteListenBash,
                     (true, "approve") => RemoteApproveBash,
-                    (true, "pretool") => RemotePreToolBash,
+                    (true, "stop") => RemoteStopBash,
+                    (true, "settle") => RemoteSettleBash,
                     (false, "listen") => RemoteListenPowerShell,
-                    (false, "approve") => RemoteApprovePowerShell,
-                    (false, "pretool") => RemotePreToolPowerShell,
+                    (false, "stop") => RemoteStopPowerShell,
+                    (false, "settle") => RemoteSettlePowerShell,
                     _ => RemoteApprovePowerShell,
                 },
             };
             if (!bash) handler["shell"] = "powershell";
-            if (listen) handler["asyncRewake"] = true;
-            handler["timeout"] = listen ? ListenTimeout : (pretool ? 5 : ApproveTimeout);
+            if (kind == "listen") handler["asyncRewake"] = true;
+            if (kind == "settle") handler["async"] = true;
+            handler["timeout"] = kind switch { "listen" => ListenTimeout, "stop" => 5, "settle" => 10, _ => ApproveTimeout };
             Add(hooks, ev, handler);
         }
         Save(root, fmt);
     }
 
     /// <summary>
+    /// 앱을 켤 때 연결을 맞춘다(사용자가 끊지 않았을 때만 부른다): 없거나 반쪽이면 넣고, 옛 명령이면 지금 것으로 바꾼다.
+    /// 포트를 바꿔 켠 점검용 앱은 다른 포트를 가리키는 우리 줄이 있으면 손대지 않는다(실제 앱의 연결을 빼앗지 않게).
+    /// 기본 포트의 실제 앱은 그런 줄도 자기 것으로 되찾는다(시험 앱이 남긴 줄 때문에 영영 끊긴 채가 되지 않게).
+    /// </summary>
+    public static void EnsureConnected()
+    {
+        if (PortOverridden && Load().Root["hooks"] is JsonObject hooks && OurHandlers(hooks).Any(h => !PointsHere(CommandOf(h)))) return;
+        if (!IsInstalled() || !IsRemoteInstalled()) InstallRemote();
+        else UpgradeRemote();
+    }
+
+    /// <summary>점검용 포트(CLAUDEOFFICE_HOOK_PORT)로 켰는지.</summary>
+    private static bool PortOverridden => HookServer.Port != HookServer.DefaultPort;
+
+    private static IEnumerable<JsonNode?> OurHandlers(JsonObject hooks) =>
+        hooks.Select(kv => kv.Value).OfType<JsonArray>()
+            .SelectMany(groups => groups.OfType<JsonObject>()).Select(g => g["hooks"]).OfType<JsonArray>()
+            .SelectMany(handlers => handlers).Where(IsOurs);
+
+    /// <summary>
     /// 예전 버전이 넣은 훅 명령(원격·알림)을 지금 것으로 바꾼다(앱을 켤 때). 사용자가 이미 연결해 둔 우리 줄만 고치므로 따로 묻지 않는다.
-    /// 이 포트를 쓰는 훅일 때만 — 점검용 포트(CLAUDEOFFICE_HOOK_PORT)로 켠 시험 앱이 실제 연결을 바꾸지 않게. 바꿨으면 true.
+    /// 점검용 포트로 켠 앱은 다른 포트를 가리키는 줄이 있으면 바꾸지 않는다. 바꿨으면 true.
     /// </summary>
     public static bool UpgradeRemote()
     {
         var (mon, rem) = Status();
         var (root, _) = Load();
         if (root["hooks"] is not JsonObject hooks) return false;
-        var commands = hooks.Select(kv => kv.Value).OfType<JsonArray>()
-            .SelectMany(groups => groups.OfType<JsonObject>()).Select(g => g["hooks"]).OfType<JsonArray>()
-            .SelectMany(handlers => handlers).Where(IsOurs).Select(CommandOf).ToList();
-        bool hasAnyRemote = hooks.Select(kv => kv.Value).OfType<JsonArray>()
-            .SelectMany(groups => groups.OfType<JsonObject>()).Select(g => g["hooks"]).OfType<JsonArray>()
-            .SelectMany(handlers => handlers).Any(IsRemote);
+        var ours = OurHandlers(hooks).ToList();
+        var commands = ours.Select(CommandOf).ToList();
+        bool hasAnyRemote = ours.Any(IsRemote);
         if (!mon && !rem && !hasAnyRemote) return false;
-        var current = new[] { Command, PowerShellCommand, RemoteListenBash, RemoteApproveBash, RemoteListenPowerShell, RemoteApprovePowerShell, RemotePreToolBash, RemotePreToolPowerShell };
-        var port = $"127.0.0.1:{HookServer.Port}/";
-        if (rem && commands.All(c => current.Contains(c)) && commands.All(c => c?.Contains(port, StringComparison.Ordinal) == true)) return false;
-        if (!hasAnyRemote && mon && commands.All(c => current.Contains(c)) && commands.All(c => c?.Contains(port, StringComparison.Ordinal) == true)) return false;
+        // (1.9.49 까지는 점검용 앱도 다른 포트의 줄을 자기 포트로 덮어써, 실제 앱의 연결을 빼앗을 수 있었다)
+        if (PortOverridden && !commands.All(PointsHere)) return false;
+        var current = new[] { Command, PowerShellCommand, RemoteListenBash, RemoteApproveBash, RemoteListenPowerShell, RemoteApprovePowerShell,
+                              RemoteStopBash, RemoteStopPowerShell, RemoteSettleBash, RemoteSettlePowerShell };
+        if (commands.All(c => current.Contains(c)) && (rem || (!hasAnyRemote && mon))) return false;
         if (hasAnyRemote || rem) InstallRemote(); else Install();
         return true;
+    }
+
+    /// <summary>우리 명령이 이 프로그램의 포트를 가리키는지(주소, 또는 중단 확인 훅의 포트별 표시 폴더).</summary>
+    private static bool PointsHere(string? command)
+    {
+        var port = HookServer.Port;
+        return command != null && (command.Contains($"127.0.0.1:{port}/", StringComparison.Ordinal)
+            || command.Contains($"stop-{port}/", StringComparison.Ordinal) || command.Contains($"stop-{port}\\", StringComparison.Ordinal));
     }
 
     /// <summary>우리가 넣은 훅을 모두(알림·원격) 뺀다.</summary>
@@ -376,6 +438,9 @@ internal static class HookSetup
 
     private static string? CommandOf(JsonNode? handler) =>
         handler is JsonObject h && h["command"] is JsonValue v && v.TryGetValue<string>(out var cmd) ? cmd : null;
+
+    private static bool IsAsync(JsonNode? handler) =>
+        handler is JsonObject h && h["async"] is JsonValue v && v.TryGetValue<bool>(out var isAsync) && isAsync;
 
     private static bool IsOurs(JsonNode? handler) => CommandOf(handler)?.Contains(Marker, StringComparison.Ordinal) == true;
     private static bool IsRemote(JsonNode? handler) => CommandOf(handler)?.Contains(RemoteMarker, StringComparison.Ordinal) == true;

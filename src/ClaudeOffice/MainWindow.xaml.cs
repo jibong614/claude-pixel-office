@@ -150,6 +150,7 @@ public partial class MainWindow : Window
         _presence.Stop();
         _watcher.Dispose();
         _hooks.Dispose();
+        RemoteHub.ClearAllStopFlags();   // 꺼진 뒤 남은 중단 표시가 다음 대화의 첫 도구를 막지 않게
         _updates.Dispose();
         _cloud.Dispose();                              // 올리기 루프를 먼저 멈춘다(생존 신호가 "꺼짐"을 덮어쓰지 않게)
         _cloud.SendOffline(TimeSpan.FromSeconds(3));   // 휴대폰에 1분 반을 기다리지 않고 바로 "꺼짐"
@@ -202,10 +203,7 @@ public partial class MainWindow : Window
         {
             try
             {
-                if (!HookSetup.IsInstalled() || !HookSetup.IsRemoteInstalled())
-                    HookSetup.InstallRemote();
-                else
-                    HookSetup.UpgradeRemote();
+                HookSetup.EnsureConnected();   // 없거나 반쪽이면 넣고, 옛 명령이면 바꾼다(점검용 포트 앱은 남의 줄을 건드리지 않음)
 
                 // MCP 설정은 사용자가 설정 창에서 명시적으로 연동할 때만 설치하도록 하여 불필요한 백그라운드 프로세스 생성을 방지한다.
             }
@@ -213,6 +211,7 @@ public partial class MainWindow : Window
         }
 
         // 훅이 설정에 없어도 수신기는 켜 둔다(가볍고, 🔔로 연결하면 바로 받기 시작한다)
+        if (!App.DemoMode) RemoteHub.ClearAllStopFlags();   // 지난번에 남은 중단 표시(정전 등으로 못 지운 것)
         _remote.SetPet(App.Settings.Pet, App.Settings.PetSessionId);
         _hooks.Remote = _remote;
         _hooks.Received += ev => { if (ev.Event == "SessionEnd") _remote.OnSessionEnd(ev.SessionId); };
