@@ -14,7 +14,7 @@
  */
 
 // 이 화면 파일의 버전 — csproj 의 <Version> 과 같아야 한다(다르면 빌드가 멈춘다). 휴대폰 화면이 최신인지 설정 맨 위에 보여 준다
-const PAGE_VERSION = '1.9.52';
+const PAGE_VERSION = '1.9.53';
 
 // ───────────────────────────── 연결 ─────────────────────────────
 
@@ -4073,7 +4073,7 @@ function ensureYtContainer() {
     // YouTube iframe postMessage 응답 리스너 (onReady, 재생 상태 및 자동 다음곡)
     window.addEventListener('message', (event) => {
       try {
-        if (!event.origin || !event.origin.includes('youtube')) return;
+        if (event.origin !== 'https://www.youtube.com' && event.origin !== 'https://www.youtube-nocookie.com') return;
         const msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
         if (!msg) return;
         if (msg.event === 'onReady' || msg.event === 'initialDelivery') {

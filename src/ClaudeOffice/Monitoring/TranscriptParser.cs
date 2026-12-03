@@ -26,6 +26,20 @@ internal static partial class TranscriptParser
     [GeneratedRegex(@"(?:sk-(?:ant-|proj-)?[a-zA-Z0-9_\-]{20,}|AKIA[0-9A-Z]{16}|gh[pous]_[a-zA-Z0-9]{36}|xox[baprs]-[0-9a-zA-Z]{10,48}|-----BEGIN (?:RSA|EC|DSA|OPENSSH) PRIVATE KEY-----)", RegexOptions.Compiled, matchTimeoutMilliseconds: 200)]
     private static partial Regex SecretPattern();
 
+    /// <summary>API 키·토큰·개인키 패턴을 [REDACTED] 로 마스킹한다.</summary>
+    public static string? RedactSecrets(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        try
+        {
+            return SecretPattern().Replace(text, "[REDACTED]");
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return text;
+        }
+    }
+
     private static void CheckSecret(TranscriptState s, string? text)
     {
         if (s.HasSecret || string.IsNullOrEmpty(text)) return;

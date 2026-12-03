@@ -2,6 +2,16 @@
 
 버전 규칙은 [CLAUDE.md](../CLAUDE.md) — 요청 하나마다 셋째 자리 +1, 셋째 자리는 두 자리(1.9.99 다음은 2.0.00). 최신이 위.
 
+## 1.9.53 — 2026-12-03
+- **전체 보안 점검 취약점 일괄 패치**:
+  - **로컬 훅/MCP 서버(`HookServer`) 강화**: DNS Rebinding 방어(`Host` 헤더 루프백 검증), 전역 `Access-Control-Allow-Origin: *` 제거 및 로컬 Origin만 제한 허용, 브라우저 CSRF 차단, `/hook`·`/remote/*`·`/mcp/*` 토큰(`X-ClaudeOffice-Token`) 검증 필수화, `/mcp/say`를 `mcp_*` 가상 세션으로만 제한, 동시 TCP 연결 상한(`SemaphoreSlim(32)`) 적용
+  - **민감정보 자동 마스킹(`TranscriptParser.RedactSecrets`)**: 스냅샷(`SnapshotBuilder`), 원격 승인/로그(`RemoteHub`), 훅 로그(`HookServer`) 출력 시 API 키(`sk-`, `AKIA`, `ghp_`, `xox-`) 및 PEM 개인키 패턴을 `[REDACTED]`로 치환
+  - **AI 플랫폼 설정 경로 보호(`AiPlatformManager`)**: `customPath`를 사용자 프로필/AppData 하위 `.json` 파일로만 제한(경로 이탈·임의 파일 덮어쓰기 방어), 기존 비정상 JSON 덮어쓰기 방지 및 임시 파일 원자적 교체(`.tmp` → `File.Move`)
+  - **클라우드 암호화·동기화(`CloudSync`) 및 DB 규칙(`database.rules.json`)**: `offices` 업로드를 AES-256-GCM `v=2` + `office:<uid>` AAD로 상향, `inbox` 복호화에서 `v < 2` 다운그레이드 거부, 처리 완료된 키만 선택 삭제(동시 도착한 휴대폰 승인 유실 방지), Firebase RTDB `inbox`/`heartbeat` 스키마·키 길이·`$other` 차단 규칙 강화
+  - **자동 업데이터(`Updater`) 강화**: `Uri` 정규화 기반 릴리스 URL 검증(`/../` 경로 우회 차단), 수동 ZIP 추출로 Zip Slip 및 실제 압축 해제 바이트 상한(300MB) 강제, `ProcessStartInfo.ArgumentList` 적용, 서명 연속성 검증을 인증서 `Thumbprint` 일치 비교로 강화
+  - **WebView2 & 프론트엔드 보호**: 메인/설정/위젯 창에서 `https://office.local/` 외 외부 최상위 네비게이션 및 새 창 팝업 차단, YouTube `postMessage` 리스너의 `event.origin`을 공식 도메인(`https://www.youtube.com`, `https://www.youtube-nocookie.com`)으로 엄격 일치 검증
+  - **보안 단위 테스트 추가**: `SecurityTests.cs` 추가(비밀 마스킹, DNS Rebinding, CORS/CSRF Origin, 설정 경로 제한, 업데이터 URL 검증)
+
 ## 1.9.52 — 2026-12-01
 - **모든 화면 글자 줄바꿈 정리**: 한국어가 글자 사이 어디서나 줄이 바뀌어 "자 / 리 보기", "연동 해 / 제", "(대기 / 중)" 처럼 낱말이 갈리던 것
   - 페이지 전체를 띄어쓰기에서만 줄바꿈(`word-break: keep-all`), 한 낱말이 칸보다 길 때만 그 안에서. 예전 값 `word-break: break-word` 13곳(직원 상세의 지시·답·생각 등)도 같은 규칙으로

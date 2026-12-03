@@ -838,7 +838,18 @@ public partial class MainWindow : Window
 #endif
         core.SetVirtualHostNameToFolderMapping(VirtualHost, FindWebRoot(), CoreWebView2HostResourceAccessKind.Allow);
         core.WebMessageReceived += OnWebMessage;
-        core.NavigationStarting += (_, _) => _pageReady = false;   // F5 새로고침하면 화면이 다시 ready를 보낸다
+        core.NewWindowRequested += (_, e) => e.Handled = true;
+        core.NavigationStarting += (_, e) =>
+        {
+            if (e.Uri is { Length: > 0 } uri &&
+                !uri.StartsWith($"https://{VirtualHost}/", StringComparison.OrdinalIgnoreCase) &&
+                !uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase))
+            {
+                e.Cancel = true;
+                return;
+            }
+            _pageReady = false;   // F5 새로고침하면 화면이 다시 ready를 보낸다
+        };
         core.DocumentTitleChanged += (_, _) =>                     // "(✋2) Claude Office v1.0.0" 처럼 작업표시줄·알림 영역에서도 보이게
         {
             Title = WithVersion(string.IsNullOrWhiteSpace(core.DocumentTitle) || core.DocumentTitle.Contains(VirtualHost)

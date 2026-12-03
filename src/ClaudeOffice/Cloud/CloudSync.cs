@@ -330,7 +330,7 @@ internal sealed partial class CloudSync : IDisposable
 
         // edit: 휴대폰에서 별명·메모를 고칠 수 있는지(휴대폰이 입력칸을 열지), lang: 화면 언어(다르면 휴대폰이 그 언어로 다시 연다),
         // remote: 자리 비움 원격 상태(승인 요청·Claude 의 마지막 답·지시 처리 상태), ver: PC 앱 버전(휴대폰 설정에 화면 버전과 나란히)
-        var body = Encrypt(cfg.Key!, $"{{\"snap\":{snap},\"share\":{share},\"edit\":{(cfg.PhoneEdit ? "true" : "false")},\"lang\":\"{lang}\",\"ver\":\"{App.Version}\"" +
+        var body = Encrypt(cfg.Key!, cfg.Uid!, $"{{\"snap\":{snap},\"share\":{share},\"edit\":{(cfg.PhoneEdit ? "true" : "false")},\"lang\":\"{lang}\",\"ver\":\"{App.Version}\"" +
                                      (remote != null ? $",\"remote\":{remote}" : "") + "}", now);
         using var resp = await _http.PutAsync(OfficeUrl(cfg, token), new StringContent(body, Encoding.UTF8, "application/json"), ct);
         if (!resp.IsSuccessStatusCode)
@@ -378,22 +378,32 @@ internal sealed partial class CloudSync : IDisposable
         var remote = new List<RemoteMsg>();
         var items = doc.RootElement.EnumerateObject().OrderBy(m => m.Name, StringComparer.Ordinal).ToList();   // 키(푸시 ID)가 보낸 순서
         // 더미 항목이 대량으로 밀려 들어와도 뒤에 있는 정상 휴대폰 지시·승인이 함께 버려지지 않게 최근 500개까지 먼저 복호화한다
-        foreach (var m in items.TakeLast(500))
+        var processed = items.TakeLast(500).ToList();
+        foreach (var m in processed)
         {
             switch (TryDecrypt(cfg.Key!, cfg.Uid!, m.Value))
             {
                 case NoteEdit e when cfg.PhoneEdit: edits.Add(e); break;   // 고치기를 끈 뒤에 온 것은 버린다
                 case RemoteMsg r when _remoteInstalled: remote.Add(r); break;
             }
-            if (items.Count is > 1 and <= 20)
+        }
+        // 처리한 항목만 정확히 삭제한다(전체 inbox 삭제 시 동시 도착한 휴대폰 승인/지시가 유실되는 레이스 방지)
+        if (processed.Count <= 20)
+        {
+            foreach (var m in processed)
             {
                 using var del = await _http.DeleteAsync($"{url}/{Uri.EscapeDataString(m.Name)}.json{Auth(token)}", ct);
             }
         }
-        // 하나뿐이거나 많이(20개 초과) 쌓였으면 복호화를 마친 뒤 통째로 비워 요청 수를 아낀다
-        if (items.Count == 1 || items.Count > 20)
+        else
         {
-            using var delAll = await _http.DeleteAsync(url + ".json" + Auth(token), ct);
+            var patchObj = new Dictionary<string, object?>(processed.Count);
+            foreach (var m in processed) patchObj[m.Name] = null;
+            using var req = new HttpRequestMessage(HttpMethod.Patch, url + ".json" + Auth(token))
+            {
+                Content = new StringContent(JsonSerializer.Serialize(patchObj), Encoding.UTF8, "application/json")
+            };
+            using var delBatch = await _http.SendAsync(req, ct);
         }
         if (edits.Count > 0) NotesFromPhone?.Invoke(edits);
         if (remote.Count > 0) RemoteFromPhone?.Invoke(remote);
@@ -401,7 +411,7 @@ internal sealed partial class CloudSync : IDisposable
 
     /// <summary>
     /// 휴대폰이 보낸 {v, iv, ct} 를 해독한다. AES-256-GCM(태그는 암호문 뒤 — WebCrypto 모양) — 키가 맞아야 풀리므로 QR 을 찍은 휴대폰이 보낸 것만 남는다.
-    /// v=2 는 경로·UID(inbox:&lt;uid&gt;)를 AAD 로 묶어 다른 경로의 암호문을 옮겨 넣는 재전송까지 막는다(v=1 은 새로고침 전 휴대폰 호환용).
+    /// v=2 이상만 허용하며 경로·UID(inbox:&lt;uid&gt;)를 AAD 로 묶어 다른 경로의 암호문을 옮겨 넣는 재전송·다운그레이드 공격을 막는다.
     /// k 가 없으면 별명·메모 {id, nick, memo, t}, 있으면 원격 {k: say|ok|no, sid, req, text, t, n}.
     /// </summary>
     private static object? TryDecrypt(string keyB64Url, string uid, JsonElement v)
@@ -409,12 +419,13 @@ internal sealed partial class CloudSync : IDisposable
         try
         {
             if (v.ValueKind != JsonValueKind.Object || v.TryGetProperty("z", out _)) return null;
-            int ver = v.TryGetProperty("v", out var vp) && vp.ValueKind == JsonValueKind.Number && vp.TryGetInt32(out var vn) ? vn : 1;
+            int ver = v.TryGetProperty("v", out var vp) && vp.ValueKind == JsonValueKind.Number && vp.TryGetInt32(out var vn) ? vn : 0;
+            if (ver < 2) return null;
             var iv = Convert.FromBase64String(v.GetProperty("iv").GetString()!);
             var all = Convert.FromBase64String(v.GetProperty("ct").GetString()!);
             if (iv.Length != 12 || all.Length < 17 || all.Length > 8000) return null;
             var plain = new byte[all.Length - 16];
-            var aad = ver >= 2 ? Encoding.UTF8.GetBytes("inbox:" + uid) : null;
+            var aad = Encoding.UTF8.GetBytes("inbox:" + uid);
             using (var aes = new AesGcm(CloudConfig.FromBase64Url(keyB64Url), 16))
                 aes.Decrypt(iv, all.AsSpan(0, all.Length - 16), all.AsSpan(all.Length - 16), plain, aad);
             using var doc = JsonDocument.Parse(plain);
@@ -444,8 +455,8 @@ internal sealed partial class CloudSync : IDisposable
     private static string InboxUrl(CloudConfig cfg, string? token) =>
         $"{cfg.DatabaseUrl}/inbox/{Uri.EscapeDataString(cfg.Uid!)}.json" + Auth(token);
 
-    /// <summary>gzip → AES-256-GCM. 휴대폰(WebCrypto)은 암호문 뒤에 인증 태그가 붙은 모양을 받는다.</summary>
-    private static string Encrypt(string keyB64Url, string plain, DateTime now)
+    /// <summary>gzip → AES-256-GCM(v=2, AAD=office:&lt;uid&gt;). 휴대폰(WebCrypto)은 암호문 뒤에 인증 태그가 붙은 모양을 받는다.</summary>
+    private static string Encrypt(string keyB64Url, string uid, string plain, DateTime now)
     {
         byte[] packed;
         using (var ms = new MemoryStream())
@@ -457,12 +468,13 @@ internal sealed partial class CloudSync : IDisposable
 
         var nonce = RandomNumberGenerator.GetBytes(12);
         var sealedBytes = new byte[packed.Length + 16];
+        var aad = Encoding.UTF8.GetBytes("office:" + uid);
         using (var aes = new AesGcm(CloudConfig.FromBase64Url(keyB64Url), 16))
-            aes.Encrypt(nonce, packed, sealedBytes.AsSpan(0, packed.Length), sealedBytes.AsSpan(packed.Length));
+            aes.Encrypt(nonce, packed, sealedBytes.AsSpan(0, packed.Length), sealedBytes.AsSpan(packed.Length), aad);
 
         return JsonSerializer.Serialize(new
         {
-            v = 1,
+            v = 2,
             z = 1,   // gzip
             t = new DateTimeOffset(now).ToUnixTimeMilliseconds(),
             iv = Convert.ToBase64String(nonce),

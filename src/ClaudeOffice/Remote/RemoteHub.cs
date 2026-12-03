@@ -865,8 +865,10 @@ internal sealed class RemoteHub
                     }
                 }
             }
-            return new HookInput(ev, sid, tool, tool != null ? ToolCatalog.Describe(tool, input) : null,
-                detail != null ? ToolCatalog.Clip(detail, 600) : null, options, ToolCatalog.Str(r, "last_assistant_message"), diff);
+            return new HookInput(ev, sid, tool, tool != null ? TranscriptParser.RedactSecrets(ToolCatalog.Describe(tool, input)) : null,
+                detail != null ? ToolCatalog.Clip(TranscriptParser.RedactSecrets(detail)!, 600) : null, options,
+                TranscriptParser.RedactSecrets(ToolCatalog.Str(r, "last_assistant_message")),
+                TranscriptParser.RedactSecrets(diff));
         }
         catch (JsonException) { return null; }
     }
@@ -996,7 +998,8 @@ internal sealed class RemoteHub
     internal void Log(string what, string sid, string text)
     {
         if (_logPath is null) return;
-        var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\t{what}\t{sid}\t{text.Replace("\r", " ").Replace("\n", " ")}\r\n";
+        var safeText = (TranscriptParser.RedactSecrets(text) ?? text).Replace("\r", " ").Replace("\n", " ");
+        var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\t{what}\t{sid}\t{safeText}\r\n";
         lock (_logLock)
         {
             try

@@ -39,6 +39,7 @@ internal sealed class HookServer : IDisposable
     private readonly string? _logPath;
     private readonly object _logLock = new();
     private readonly CancellationTokenSource _cts = new();
+    private readonly SemaphoreSlim _connLimit = new(32, 32);
     private TcpListener? _listener;
     private long _lastReceivedTicks;
 
@@ -99,6 +100,7 @@ internal sealed class HookServer : IDisposable
         try { _cts.Cancel(); } catch { }
         try { _listener?.Stop(); } catch { }
         try { _cts.Dispose(); } catch { }
+        try { _connLimit.Dispose(); } catch { }
         Listening = false;
     }
 
@@ -110,8 +112,43 @@ internal sealed class HookServer : IDisposable
             try { client = await listener.AcceptTcpClientAsync(ct); }
             catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException) { return; }
             catch (SocketException ex) { Debug.WriteLine($"[ClaudeOffice] 훅 연결 받기 실패: {ex.Message}"); continue; }
-            _ = HandleAsync(client, ct);
+            if (_connLimit.Wait(0))
+            {
+                _ = HandleWithLimitAsync(client, ct);
+            }
+            else
+            {
+                try { client.Dispose(); } catch { }
+            }
         }
+    }
+
+    private async Task HandleWithLimitAsync(TcpClient client, CancellationToken ct)
+    {
+        try { await HandleAsync(client, ct); }
+        finally { try { _connLimit.Release(); } catch (ObjectDisposedException) { } }
+    }
+
+    /// <summary>DNS Rebinding 방어: 로컬 루프백 Host 헤더만 허용한다.</summary>
+    internal static bool IsAllowedHost(string? hostHeader)
+    {
+        if (string.IsNullOrWhiteSpace(hostHeader)) return true;
+        var h = hostHeader.Trim();
+        if (h.StartsWith("[::1]", StringComparison.OrdinalIgnoreCase))
+            return h.Length == 5 || h[5] == ':';
+        int colon = h.LastIndexOf(':');
+        var hostOnly = colon > 0 ? h[..colon] : h;
+        return hostOnly.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+            || hostOnly.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>로컬 개발 앱 Origin(http://localhost, http://127.0.0.1, https://office.local)인지 검사한다.</summary>
+    internal static bool IsLocalOrigin(string? origin)
+    {
+        if (string.IsNullOrWhiteSpace(origin)) return false;
+        if (!Uri.TryCreate(origin.Trim(), UriKind.Absolute, out var u)) return false;
+        if (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps) return false;
+        return u.IsLoopback || u.Host.Equals("office.local", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task HandleAsync(TcpClient client, CancellationToken ct)
@@ -152,10 +189,45 @@ internal sealed class HookServer : IDisposable
             bool isApiReport = method == "POST" && (path == "/api/report" || path == "/api/clock-in");
             bool isOptions = method == "OPTIONS";
 
+            // 헤더 파싱 (Host, Origin, Token, Content-Length, Content-Type)
+            int length = -1;
+            bool expectContinue = false, fromBrowser = false, json = false;
+            string? hookToken = null, hostHeader = null, originHeader = null;
+            foreach (var line in lines.Skip(1))
+            {
+                int colon = line.IndexOf(':');
+                if (colon <= 0) continue;
+                var name = line[..colon].Trim();
+                var value = line[(colon + 1)..].Trim();
+                if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) length = int.TryParse(value, out var parsed) ? parsed : -1;
+                else if (name.Equals("Expect", StringComparison.OrdinalIgnoreCase)) expectContinue = value.Equals("100-continue", StringComparison.OrdinalIgnoreCase);
+                else if (name.Equals("Host", StringComparison.OrdinalIgnoreCase)) hostHeader = value;
+                else if (name.Equals("Origin", StringComparison.OrdinalIgnoreCase)) { originHeader = value; fromBrowser = true; }
+                else if (name.Equals("Referer", StringComparison.OrdinalIgnoreCase)
+                      || name.StartsWith("Sec-Fetch-", StringComparison.OrdinalIgnoreCase)) fromBrowser = true;
+                else if (name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)) json = value.StartsWith("application/json", StringComparison.OrdinalIgnoreCase);
+                else if (name.Equals("X-ClaudeOffice-Token", StringComparison.OrdinalIgnoreCase)) hookToken = value;
+            }
+
+            // 1) DNS Rebinding 원천 차단: 127.0.0.1 / localhost 외 Host 헤더 거부
+            if (!IsAllowedHost(hostHeader))
+            {
+                await stream.WriteAsync(NotFound, token);
+                return;
+            }
+
+            // 2) CORS Preflight(OPTIONS): 로컬 오리진만 허용 (전역 * 제거)
             if (isOptions)
             {
-                var corsHead = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, GET, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id, X-ClaudeOffice-Token\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                await stream.WriteAsync(corsHead, token);
+                if (IsLocalOrigin(originHeader))
+                {
+                    var corsHead = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: {originHeader}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: POST, GET, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id, X-ClaudeOffice-Token\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    await stream.WriteAsync(corsHead, token);
+                }
+                else
+                {
+                    await stream.WriteAsync(NotFound, token);
+                }
                 return;
             }
 
@@ -172,26 +244,17 @@ internal sealed class HookServer : IDisposable
                 return;
             }
 
-            // curl --data-binary
-            int length = -1;
-            bool expectContinue = false, fromBrowser = false, json = false;
-            string? hookToken = null;
-            foreach (var line in lines.Skip(1))
-            {
-                int colon = line.IndexOf(':');
-                if (colon <= 0) continue;
-                var name = line[..colon].Trim();
-                var value = line[(colon + 1)..].Trim();
-                if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) length = int.TryParse(value, out var parsed) ? parsed : -1;
-                else if (name.Equals("Expect", StringComparison.OrdinalIgnoreCase)) expectContinue = value.Equals("100-continue", StringComparison.OrdinalIgnoreCase);
-                else if (name.Equals("Origin", StringComparison.OrdinalIgnoreCase)
-                      || name.Equals("Referer", StringComparison.OrdinalIgnoreCase)
-                      || name.StartsWith("Sec-Fetch-", StringComparison.OrdinalIgnoreCase)) fromBrowser = true;
-                else if (name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)) json = value.StartsWith("application/json", StringComparison.OrdinalIgnoreCase);
-                else if (name.Equals("X-ClaudeOffice-Token", StringComparison.OrdinalIgnoreCase)) hookToken = value;
-            }
-            //
-            if ((fromBrowser && !isApiReport && !isMcpRpc) || (hookToken != null && !HookSetup.ValidToken(hookToken)) || (!isMcpStatus && !isMcpInstruction && !isMcpRpc && !json))
+            // 3) 브라우저 CSRF 차단 + 로컬 인증 토큰 필수 검증
+            // - /api/report: 외부 로컬 AI 웹앱(localhost/127.0.0.1)만 브라우저 요청 허용
+            // - /mcp (Streamable HTTP MCP): 비브라우저 로컬 클라이언트만 허용 (브라우저 CSRF 차단)
+            // - /hook, /remote/*, /mcp/status, /mcp/update, /mcp/instruction, /mcp/say: X-ClaudeOffice-Token 필수
+            bool browserBlocked = fromBrowser && (!isApiReport || !IsLocalOrigin(originHeader));
+            bool requiresToken = !isApiReport && !isMcpRpc;
+            bool tokenInvalid = requiresToken
+                ? !HookSetup.ValidToken(hookToken)
+                : (hookToken != null && !HookSetup.ValidToken(hookToken));
+
+            if (browserBlocked || tokenInvalid || (!isMcpStatus && !isMcpInstruction && !isMcpRpc && !json))
             {
                 if (remote != "listen") await stream.WriteAsync(NotFound, token);
                 return;
@@ -338,7 +401,8 @@ internal sealed class HookServer : IDisposable
 
                 var respJson = $"{{\"ok\":true,\"message\":\"Status updated\",\"ai\":{JsonSerializer.Serialize(ai.ToLowerInvariant())}}}";
                 var respBytes = Encoding.UTF8.GetBytes(respJson);
-                var respHead = $"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {respBytes.Length}\r\nConnection: close\r\n\r\n";
+                var allowOriginLine = IsLocalOrigin(originHeader) ? $"Access-Control-Allow-Origin: {originHeader}\r\nVary: Origin\r\n" : "";
+                var respHead = $"HTTP/1.1 200 OK\r\n{allowOriginLine}Content-Type: application/json; charset=utf-8\r\nContent-Length: {respBytes.Length}\r\nConnection: close\r\n\r\n";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(respHead), token);
                 await stream.WriteAsync(respBytes, token);
                 return;
@@ -433,7 +497,7 @@ internal sealed class HookServer : IDisposable
                         var key = "virtual:mcp:" + aiResolved + ":" + proj + ":" + sess;
                         targetSid = "mcp_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..8].ToLowerInvariant();
                     }
-                    if (!string.IsNullOrWhiteSpace(targetSid) && !string.IsNullOrWhiteSpace(text))
+                    if (!string.IsNullOrWhiteSpace(targetSid) && targetSid.StartsWith("mcp_", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(text))
                     {
                         Remote?.SayFromPc(targetSid, text, aiProvider: ai);
                         if (targetSid.StartsWith("mcp_"))
@@ -509,7 +573,8 @@ internal sealed class HookServer : IDisposable
     private void Log(HookEvent ev)
     {
         if (_logPath is null) return;
-        var line = $"{ev.Utc.ToLocalTime():yyyy-MM-dd HH:mm:ss.fff}\t{ev.Event}\t{ev.SessionId}\t{ev.AgentId ?? "-"}\t{ev.ToolName ?? "-"}\t{ev.ToolText ?? "-"}\t{ev.NotificationType ?? "-"}\t{ev.Reason ?? "-"}\r\n";
+        var safeToolText = TranscriptParser.RedactSecrets(ev.ToolText) ?? "-";
+        var line = $"{ev.Utc.ToLocalTime():yyyy-MM-dd HH:mm:ss.fff}\t{ev.Event}\t{ev.SessionId}\t{ev.AgentId ?? "-"}\t{ev.ToolName ?? "-"}\t{safeToolText}\t{ev.NotificationType ?? "-"}\t{ev.Reason ?? "-"}\r\n";
         lock (_logLock)
         {
             try

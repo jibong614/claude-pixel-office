@@ -248,7 +248,18 @@ internal sealed class WidgetWindow : Window
         core.Settings.AreDefaultContextMenusEnabled = false;
 #endif
         core.SetVirtualHostNameToFolderMapping(_virtualHost, _webRoot, CoreWebView2HostResourceAccessKind.Allow);
-        core.NavigationStarting += (_, _) => _ready = false;
+        core.NewWindowRequested += (_, e) => e.Handled = true;
+        core.NavigationStarting += (_, e) =>
+        {
+            if (e.Uri is { Length: > 0 } uri &&
+                !uri.StartsWith($"https://{_virtualHost}/", StringComparison.OrdinalIgnoreCase) &&
+                !uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase))
+            {
+                e.Cancel = true;
+                return;
+            }
+            _ready = false;
+        };
         core.WebMessageReceived += (_, args) =>
         {
             if (args.WebMessageAsJson.Contains("\"ready\"", StringComparison.Ordinal)) _ready = true;

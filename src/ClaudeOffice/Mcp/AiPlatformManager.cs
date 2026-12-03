@@ -198,9 +198,42 @@ internal static class AiPlatformManager
         }
     }
 
+    /// <summary>허용된 사용자 프로필/AppData 경로 하위의 .json 설정 파일인지 검증한다(임의 파일 덮어쓰기/경로 이탈 방어).</summary>
+    internal static bool IsAllowedConfigPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            var full = Path.GetFullPath(path);
+            string[] allowedRoots =
+            [
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            ];
+            foreach (var root in allowedRoots)
+            {
+                if (string.IsNullOrWhiteSpace(root)) continue;
+                var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                               + Path.DirectorySeparatorChar;
+                if (full.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>특정 플랫폼에 Pixel Office MCP 또는 웹훅 연동을 자동 등록한다.</summary>
     public static bool ConfigurePlatform(string platformId, string? customPath = null)
     {
+        if (!string.IsNullOrWhiteSpace(customPath) && !IsAllowedConfigPath(customPath))
+            return false;
+
         if (string.Equals(platformId, "claude-desktop", StringComparison.OrdinalIgnoreCase))
         {
             return McpSetup.Install();
@@ -220,7 +253,7 @@ internal static class AiPlatformManager
             var path = !string.IsNullOrWhiteSpace(customPath) ? customPath : GetAntigravityConfigPath();
             return ConfigureMcpUrlFile(path, $"http://127.0.0.1:{Hooks.HookServer.Port}/mcp");
         }
-        if (!string.IsNullOrWhiteSpace(customPath) && (File.Exists(customPath) || customPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
+        if (!string.IsNullOrWhiteSpace(customPath) && IsAllowedConfigPath(customPath))
         {
             return ConfigureMcpFile(customPath);
         }
@@ -238,6 +271,9 @@ internal static class AiPlatformManager
     /// <summary>특정 플랫폼에서 Pixel Office MCP 또는 웹훅 연동 설정을 제거한다.</summary>
     public static bool UnconfigurePlatform(string platformId, string? customPath = null)
     {
+        if (!string.IsNullOrWhiteSpace(customPath) && !IsAllowedConfigPath(customPath))
+            return false;
+
         if (string.Equals(platformId, "claude-desktop", StringComparison.OrdinalIgnoreCase))
         {
             return McpSetup.Uninstall();
@@ -376,6 +412,7 @@ internal static class AiPlatformManager
 
     public static bool ConfigureMcpUrlFile(string path, string url)
     {
+        if (!IsAllowedConfigPath(path)) return false;
         try
         {
             var dir = Path.GetDirectoryName(path);
@@ -385,9 +422,18 @@ internal static class AiPlatformManager
             if (File.Exists(path))
             {
                 var text = File.ReadAllText(path, Encoding.UTF8).Trim();
-                root = !string.IsNullOrWhiteSpace(text)
-                    ? (JsonNode.Parse(text) as JsonObject ?? new JsonObject())
-                    : new JsonObject();
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    root = new JsonObject();
+                }
+                else if (JsonNode.Parse(text) is JsonObject parsed)
+                {
+                    root = parsed;
+                }
+                else
+                {
+                    return false;
+                }
             }
             else
             {
@@ -405,7 +451,9 @@ internal static class AiPlatformManager
                 ["url"] = url
             };
 
-            File.WriteAllText(path, root.ToJsonString(WriteOptions), new UTF8Encoding(false));
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, root.ToJsonString(WriteOptions), new UTF8Encoding(false));
+            File.Move(tmp, path, overwrite: true);
             return true;
         }
         catch (Exception ex)
@@ -417,6 +465,7 @@ internal static class AiPlatformManager
 
     public static bool ConfigureMcpFile(string path)
     {
+        if (!IsAllowedConfigPath(path)) return false;
         var exePath = Environment.ProcessPath
                       ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudePixelOffice", "ClaudeOffice.exe");
 
@@ -429,9 +478,18 @@ internal static class AiPlatformManager
             if (File.Exists(path))
             {
                 var text = File.ReadAllText(path, Encoding.UTF8).Trim();
-                root = !string.IsNullOrWhiteSpace(text)
-                    ? (JsonNode.Parse(text) as JsonObject ?? new JsonObject())
-                    : new JsonObject();
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    root = new JsonObject();
+                }
+                else if (JsonNode.Parse(text) is JsonObject parsed)
+                {
+                    root = parsed;
+                }
+                else
+                {
+                    return false;
+                }
             }
             else
             {
@@ -450,7 +508,9 @@ internal static class AiPlatformManager
                 ["args"] = new JsonArray { "--mcp" }
             };
 
-            File.WriteAllText(path, root.ToJsonString(WriteOptions), new UTF8Encoding(false));
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, root.ToJsonString(WriteOptions), new UTF8Encoding(false));
+            File.Move(tmp, path, overwrite: true);
             return true;
         }
         catch (Exception ex)
@@ -462,7 +522,7 @@ internal static class AiPlatformManager
 
     public static bool UnconfigureMcpFile(string path)
     {
-        if (!File.Exists(path)) return false;
+        if (!IsAllowedConfigPath(path) || !File.Exists(path)) return false;
         try
         {
             var text = File.ReadAllText(path, Encoding.UTF8).Trim();
@@ -473,7 +533,9 @@ internal static class AiPlatformManager
             {
                 if (mcpServers.Remove(ServerName))
                 {
-                    File.WriteAllText(path, root.ToJsonString(WriteOptions), new UTF8Encoding(false));
+                    var tmp = path + ".tmp";
+                    File.WriteAllText(tmp, root.ToJsonString(WriteOptions), new UTF8Encoding(false));
+                    File.Move(tmp, path, overwrite: true);
                     return true;
                 }
             }

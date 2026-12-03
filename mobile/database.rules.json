@@ -15,7 +15,19 @@
         ".write": "auth != null && auth.uid === $uid",
         "$msg": {
           ".write": "!data.exists() && newData.exists()",
-          ".validate": "newData.hasChildren(['iv', 'ct']) && newData.child('iv').isString() && newData.child('ct').isString() && newData.child('ct').val().length < 6000"
+          ".validate": "newData.hasChildren(['iv', 'ct'])",
+          "iv": {
+            ".validate": "newData.isString() && newData.val().length < 64"
+          },
+          "ct": {
+            ".validate": "newData.isString() && newData.val().length < 6000"
+          },
+          "v": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       }
     },
@@ -24,7 +36,19 @@
         "$id": {
           ".read": false,
           ".write": true,
-          ".validate": "newData.hasChildren(['v', 't']) && newData.child('v').isString() && newData.child('v').val().length < 20 && newData.child('t').isNumber()"
+          ".validate": "$date.matches(/^\\d{4}-\\d{2}-\\d{2}$/) && $id.length <= 64 && newData.hasChildren(['v', 't'])",
+          "v": {
+            ".validate": "newData.isString() && newData.val().length < 20"
+          },
+          "t": {
+            ".validate": "newData.isNumber()"
+          },
+          "p": {
+            ".validate": "newData.isString() && newData.val().length < 20"
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       }
     }

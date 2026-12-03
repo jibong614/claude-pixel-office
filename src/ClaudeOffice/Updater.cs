@@ -59,7 +59,7 @@ internal sealed class Updater
         if (State is "downloading" or "installing") return false;
         const string ReleasePrefix = $"https://github.com/{UpdateChecker.Repo}/releases/download/";
         if (!Version.TryParse(version, out _) || version.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
-            || !zipUrl.StartsWith(ReleasePrefix, StringComparison.Ordinal) || !shaUrl.StartsWith(ReleasePrefix, StringComparison.Ordinal))
+            || !IsAllowedReleaseUrl(zipUrl, ReleasePrefix) || !IsAllowedReleaseUrl(shaUrl, ReleasePrefix))
         {
             Set("error", 0, L.T("업데이트 주소나 버전 형식이 올바르지 않습니다", "Invalid update URL or version format"));
             return false;
@@ -84,15 +84,9 @@ internal sealed class Updater
             if (actual != expected)
                 throw new InvalidDataException(L.T("받은 파일이 릴리스와 다릅니다(SHA-256 불일치) — 바꾸지 않았습니다", "Downloaded file doesn't match the release (SHA-256) — nothing changed"));
 
-            // 압축 폭탄(Zip Bomb)·비정상 항목 방어: 풀기 전에 항목 수와 압축 해제 크기를 먼저 확인한다
-            using (var archive = ZipFile.OpenRead(zip))
-            {
-                if (archive.Entries.Count == 0 || archive.Entries.Count > 200 || archive.Entries.Sum(e => e.Length) > 300L * 1024 * 1024)
-                    throw new InvalidDataException(L.T("릴리스 zip 의 크기나 항목 수가 비정상적입니다", "The release zip size or entry count is abnormal"));
-            }
-
+            // 압축 폭탄(Zip Bomb)·Zip Slip 방어: 헤더 크기와 실제 압축 해제 바이트를 모두 제한하며 추출 경로를 검증한다
             var files = Path.Combine(staging, "files");
-            ZipFile.ExtractToDirectory(zip, files);   // 폴더 밖으로 나가는 항목은 .NET 이 막는다
+            ExtractZipSafely(zip, files);
             var newExe = Path.Combine(files, "ClaudeOffice.exe");
             if (!File.Exists(newExe) || !File.Exists(Path.Combine(files, "wwwroot", "index.html")))
                 throw new InvalidDataException(L.T("릴리스 zip 에 프로그램 파일이 없습니다", "The release zip has no program files"));
@@ -103,9 +97,11 @@ internal sealed class Updater
             VerifySignatureContinuity(newExe);
 
             Swap(files);
-            var args = new List<string> { "--updated", $"--wait={Environment.ProcessId}" };
-            args.AddRange(extraArgs);
-            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, string.Join(' ', args)) { UseShellExecute = false, WorkingDirectory = AppDir });
+            var psi = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, WorkingDirectory = AppDir };
+            psi.ArgumentList.Add("--updated");
+            psi.ArgumentList.Add($"--wait={Environment.ProcessId}");
+            foreach (var arg in extraArgs) psi.ArgumentList.Add(arg);
+            Process.Start(psi);
             return true;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException
@@ -180,7 +176,53 @@ internal sealed class Updater
         }
     });
 
-    /// <summary>지금 실행 파일에 코드 서명이 있으면 새 실행 파일도 같은 발급 주체의 서명이 있는지 확인한다.</summary>
+    internal static bool IsAllowedReleaseUrl(string url, string releasePrefix)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+        return uri.AbsoluteUri.StartsWith(releasePrefix, StringComparison.Ordinal);
+    }
+
+    private static void ExtractZipSafely(string zipPath, string destDir)
+    {
+        const long MaxTotalBytes = 300L * 1024 * 1024;
+        Directory.CreateDirectory(destDir);
+        var fullRoot = Path.GetFullPath(destDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                       + Path.DirectorySeparatorChar;
+        using var archive = ZipFile.OpenRead(zipPath);
+        if (archive.Entries.Count == 0 || archive.Entries.Count > 200 || archive.Entries.Sum(e => e.Length) > MaxTotalBytes)
+            throw new InvalidDataException(L.T("릴리스 zip 의 크기나 항목 수가 비정상적입니다", "The release zip size or entry count is abnormal"));
+
+        long extractedBytes = 0;
+        var buf = new byte[1 << 16];
+        foreach (var entry in archive.Entries)
+        {
+            var destPath = Path.GetFullPath(Path.Combine(destDir, entry.FullName));
+            if (!destPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(L.T("릴리스 zip 에 잘못된 경로가 포함되어 있습니다", "The release zip contains an invalid path"));
+
+            if (string.IsNullOrEmpty(entry.Name))
+            {
+                Directory.CreateDirectory(destPath);
+                continue;
+            }
+            var parent = Path.GetDirectoryName(destPath);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+
+            using var src = entry.Open();
+            using var dst = File.Create(destPath);
+            int n;
+            while ((n = src.Read(buf, 0, buf.Length)) > 0)
+            {
+                extractedBytes += n;
+                if (extractedBytes > MaxTotalBytes)
+                    throw new InvalidDataException(L.T("릴리스 zip 의 실제 압축 해제 크기가 한도를 초과했습니다", "The release zip decompressed size exceeded the limit"));
+                dst.Write(buf, 0, n);
+            }
+        }
+    }
+
+    /// <summary>지금 실행 파일에 코드 서명이 있으면 새 실행 파일도 같은 인증서(Thumbprint)의 유효한 서명이 있는지 확인한다.</summary>
     private static void VerifySignatureContinuity(string newExe)
     {
         if (Environment.ProcessPath is not { } currentExe) return;
@@ -191,7 +233,7 @@ internal sealed class Updater
         {
             using var c1 = new X509Certificate2(currentCert);
             using var c2 = new X509Certificate2(X509Certificate.CreateFromSignedFile(newExe));
-            if (!string.Equals(c1.Subject, c2.Subject, StringComparison.Ordinal) || !c2.Verify())
+            if (!string.Equals(c1.Thumbprint, c2.Thumbprint, StringComparison.OrdinalIgnoreCase) || !c2.Verify())
                 throw new InvalidDataException(L.T("새 실행 파일의 디지털 서명이 현재 버전과 다릅니다", "The new executable's digital signature does not match"));
         }
         catch (CryptographicException)
