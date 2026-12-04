@@ -106,7 +106,9 @@ internal sealed class TrayIcon : IDisposable
         _petNoneItem.Text = L.T("❌ 위젯 사용 안 함", "❌ Disable Desktop Widget");
         _petNormalItem.Text = L.T("🪟 미니위젯 켜기", "🪟 Turn on MiniWidget");
         _petIslandItem.Text = L.T("🏝️ 미니바 켜기", "🏝️ Turn on Mini-bar");
-        _petWalkItem.Text = L.T("🐾 산책모드 켜기", "🐾 Turn on Walk Mode");
+        _petWalkItem.Text = _petWalkItem.Enabled
+            ? L.T("🐾 산책모드 켜기", "🐾 Turn on Walk Mode")
+            : L.T("🐾 산책모드 켜기 (기본 모드에서만)", "🐾 Turn on Walk Mode (basic mode only)");
 
         _mcpItem.Text = L.T("🤖 Claude 데스크톱 연동 (MCP)", "🤖 Claude Desktop Link (MCP)");
         _settingsItem.Text = L.T("⚙️ 설정", "⚙️ Settings");
@@ -128,6 +130,14 @@ internal sealed class TrayIcon : IDisposable
         _petNormalItem.Checked = mode == PetTrayMode.Normal;
         _petIslandItem.Checked = mode == PetTrayMode.Island;
         _petWalkItem.Checked = mode == PetTrayMode.Walk;
+    }
+
+    /// <summary>산책모드 메뉴를 쓸 수 있게/없게 — 오피스 모드에서는 산책을 쓰지 않는다(미니위젯의 모드 메뉴와 같게)</summary>
+    public void SetWalkAllowed(bool allowed)
+    {
+        if (_petWalkItem.Enabled == allowed) return;
+        _petWalkItem.Enabled = allowed;
+        ApplyLanguage();
     }
 
     /// <summary>승인·질문 대기 상태에 따라 트레이 아이콘의 주황색 점과 빠른 열기 메뉴를 갱신한다.</summary>

@@ -67,6 +67,14 @@ public partial class MainWindow : Window
             RestorePlacement();
         }
 
+        // 오피스 모드는 산책을 쓰지 않는다(화면이 막는다). 예전 판이 남긴 "오피스 + 산책" 설정은 미니위젯으로 —
+        // 그대로 두면 위젯 창이 산책 크기로 떠서 지시 칸·보내기 단추가 잘린다
+        if (!App.DemoMode && App.Settings.AppMode == "office" && App.Settings.PetWalk)
+        {
+            App.Settings.PetWalk = false;
+            TrySaveSettings();
+        }
+
         // 알림 영역 🧑‍💻 아이콘 — 견본·점검용(화면 밖) 실행에서는 만들지 않는다(사용자 알림 영역을 어지럽히지 않게)
         if (!App.DemoMode && !App.Offscreen)
         {
@@ -88,6 +96,7 @@ public partial class MainWindow : Window
                 : App.Settings.PetIsland ? TrayIcon.PetTrayMode.Island
                 : App.Settings.PetWalk ? TrayIcon.PetTrayMode.Walk
                 : TrayIcon.PetTrayMode.Normal);
+            _tray.SetWalkAllowed(App.Settings.AppMode != "office");
             if (App.Updated)
                 _tray.Notify(L.T($"{App.Version} 버전으로 업데이트했어요", $"Updated to {App.Version}"),
                              L.T("바뀐 내용은 ⚙️ → 정보 → 버전에서 GitHub 릴리스로", "See what's new: ⚙️ → About → Version (GitHub release)"),
@@ -457,6 +466,7 @@ public partial class MainWindow : Window
 
     private void TurnOnPetWalk()
     {
+        if (App.Settings.AppMode == "office") return;   // 메뉴는 꺼 두지만 다른 길로 와도 막는다(화면도 오피스 모드에선 산책을 거절한다)
         App.Settings.PetIsland = false;
         App.Settings.PetWalk = true;
         TrySaveSettings();
@@ -464,6 +474,21 @@ public partial class MainWindow : Window
         _widgetWindow?.SetPetMode(false, true);
         _widgetWindow?.Post(JsonSerializer.Serialize(new { type = "pet-mode", mode = "shimeji" }));
         _tray?.SetPetMode(TrayIcon.PetTrayMode.Walk);
+    }
+
+    /// <summary>
+    /// 산책 중에 오피스 모드로 바뀌면 미니위젯으로 돌린다. 화면은 오피스 모드에서 산책을 막고 위젯으로 그리는데,
+    /// 이쪽이 산책 설정을 그대로 두면 위젯 창이 산책 크기(가로로 넓고 낮게)로 남아 지시 칸·보내기 단추가 잘린다.
+    /// _widgetWindow.SetAppMode 보다 먼저 부를 것 — 위젯 높이를 기본 모드 기준으로 되살린 뒤 SetAppMode 가 오피스 높이로 줄인다
+    /// </summary>
+    private void LeaveWalkForOffice()
+    {
+        App.Settings.PetWalk = false;
+        TrySaveSettings();
+        _widgetWindow?.SetPetMode(false, false);
+        _widgetWindow?.Post(JsonSerializer.Serialize(new { type = "pet-mode", mode = "normal" }));
+        _tray?.SetPetMode(App.Settings.Pet ? TrayIcon.PetTrayMode.Normal : TrayIcon.PetTrayMode.None);
+        Post(AppSettingsJson());
     }
 
     private void OpenSettings(string? tab = null)
@@ -1248,6 +1273,8 @@ public partial class MainWindow : Window
                         bool initial = root.TryGetProperty("initial", out var ini) && ini.GetBoolean();
                         App.Settings.AppMode = m;
                         TrySaveSettings();
+                        _tray?.SetWalkAllowed(m != "office");
+                        if (m == "office" && App.Settings.PetWalk) LeaveWalkForOffice();
                         _widgetWindow?.Post(JsonSerializer.Serialize(new { type = "app-mode", mode = m }));
                         if (_widgetWindow != null)
                         {
@@ -1305,7 +1332,8 @@ public partial class MainWindow : Window
                     }
                     break;
                 case "pet-mode":
-                    if (!App.DemoMode && root.TryGetProperty("mode", out var pmd) && pmd.GetString() is { } modeStr)
+                    if (!App.DemoMode && root.TryGetProperty("mode", out var pmd) && pmd.GetString() is { } modeStr
+                        && !(modeStr is "shimeji" or "walk" && App.Settings.AppMode == "office"))   // 오피스 모드는 산책을 안 쓴다(화면도 거절)
                     {
                         bool isIsland = modeStr == "island";
                         bool isWalk = modeStr == "shimeji" || modeStr == "walk";
