@@ -99,7 +99,7 @@ internal sealed class McpGuideWindow : Window
             Background = new SolidColorBrush(Color.FromRgb(0x27, 0x27, 0x30)),
             BorderBrush = new SolidColorBrush(Color.FromRgb(0x3f, 0x3f, 0x4a)),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(0),
             Padding = new Thickness(14, 12, 14, 12)
         };
         var statusCardStack = new StackPanel();
@@ -122,7 +122,7 @@ internal sealed class McpGuideWindow : Window
 
         _statusBadgePill = new Border
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(0),
             Padding = new Thickness(10, 3, 10, 3),
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -588,7 +588,7 @@ internal sealed class McpGuideWindow : Window
                 {
                     BorderBrush = new SolidColorBrush(Color.FromRgb(0x3f, 0x3f, 0x46)),
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(6),
+                    CornerRadius = new CornerRadius(0),
                     Margin = new Thickness(0, 8, 0, 10),
                     ClipToBounds = true,
                     Child = new Image
@@ -612,7 +612,7 @@ internal sealed class McpGuideWindow : Window
             Background = new SolidColorBrush(Color.FromRgb(0x27, 0x27, 0x2a)),
             BorderBrush = new SolidColorBrush(Color.FromRgb(0x3f, 0x3f, 0x46)),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(0),
             Padding = new Thickness(16, 14, 16, 14),
             Margin = new Thickness(0, 0, 0, 14)
         };
@@ -622,7 +622,7 @@ internal sealed class McpGuideWindow : Window
         var stepBadge = new Border
         {
             Background = new SolidColorBrush(Color.FromRgb(0x3b, 0x82, 0xf6)), // Blue
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = new CornerRadius(0),
             Padding = new Thickness(6, 2, 6, 2),
             Margin = new Thickness(0, 0, 8, 0)
         };

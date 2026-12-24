@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/jibong614/claude-pixel-office?color=7c3aed&label=Release)](https://github.com/jibong614/claude-pixel-office/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4)](https://github.com/jibong614/claude-pixel-office)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)](https://dotnet.microsoft.com/download/dotnet/8.0)
-[![Tests](https://img.shields.io/badge/Tests-154%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
+[![Tests](https://img.shields.io/badge/Tests-162%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
 [![License](https://img.shields.io/github/license/jibong614/claude-pixel-office?color=green)](LICENSE)
 
 **Claude Code뿐만 아니라 Google Antigravity, Cursor, Windsurf, ChatGPT 등 다양한 AI 코딩 어시스턴트가 지금 무엇을 하는지, 내 승인을 기다리는지 — 레트로 픽셀 사무실로 한눈에 모니터링하고 직접 지시하는 Windows 데스크탑 동반자입니다.**  
@@ -80,7 +80,7 @@
 - **결재함 & 대화방**: 답을 기다리는 직원은 빨간색, 일을 마친 직원은 노란색 "결재 대기"로 보이고 📋 결재함에 모입니다. 결재함에서 바로 승인하고 다음 일을 시킬 수 있습니다. 대화방에서 주고받은 대화를 메신저처럼 보고 바로 지시하며, 자주 쓰는 지시는 ⭐에 저장해 한 번에 보냅니다.
 - **모든 대화에서 찾기 & 일 넘기기**: 사무실에 없는 지난 대화까지 지시와 답변을 찾아 앞뒤 대화를 펼쳐 봅니다. 한 직원이 하던 일은 받은 지시와 마지막 답변을 묶어 다른 직원에게 넘길 수 있습니다.
 - **새 직원 부르기**: 폴더를 고르고 첫 지시를 쓰면 새 창에서 Claude Code를 엽니다. 하던 일을 새 Claude에게 넘길 수도 있습니다.
-- **예약 지시**: 지시를 쓰고 ⏰를 누르면 정한 시각에 보냅니다(24시간 안, PC와 앱이 켜져 있을 때). 못 보냈으면 까닭을 알려 줍니다.
+- **예약 지시**: 지시를 쓰고 ⏰를 누르면 정한 시각에 보냅니다(24시간 안, PC와 앱이 켜져 있을 때). 못 보냈으면 까닭을 알려 줍니다. 휴대폰에서도 걸고 취소할 수 있습니다.
 - **진행 막대 & 휴게실·회의실**: 책상 위 막대가 파악 → 작업 → 보고로 채워지고, 쉬는 직원은 휴게실로, 인턴과 일하는 직원은 회의실로 걸어갑니다.
 - **모던 클린 대시보드**: 픽셀 그래픽 대신 카드 그리드로 대화 상태와 터미널 점프를 한눈에 관리하는 비즈니스 모드(단일 다크톤 `#0d0f17`)를 지원합니다(⚙️ 설정 → 🏢 화면 & 테마 → 화면 동작 모드).
 
@@ -129,7 +129,7 @@
 ### 6. ⚙️ 가볍고 견고한 네이티브 Windows 앱
 - **트레이 단독 투명 설정창**: 작업표시줄 트레이 메뉴 우클릭 시 메인 대시보드 로딩 없이 820×680 단독 투명 모달만 가볍게 팝업됩니다.
 - **초경량 백그라운드 상주**: 0.7초 차분(Delta) 파일 파싱으로 유휴 시 CPU 점유율 0% 유지.
-- **99개 자동화 단위 테스트 전원 통과**: xUnit 으로 대화 기록 해석, 말풍선 문구, 오늘 통계, 위젯 배치, MCP, AI 플랫폼 연동, 업데이트 확인을 검사합니다.
+- **162개 자동화 단위 테스트 전원 통과**: xUnit 으로 대화 기록 해석, 말풍선 문구, 오늘 통계, 위젯 배치, MCP, AI 플랫폼 연동, 업데이트 확인을 검사합니다.
 
 ---
 
@@ -175,7 +175,7 @@ src\ClaudeOffice\bin\Release\net8.0-windows\ClaudeOffice.exe
 | **`W`** | 작게 보기(목록) 켜기/끄기 |
 | **`R`** | 근무 일지(오늘 통계) |
 | **`B`** | 모든 세션에 일괄 지시를 보내는 **전체 브로드캐스트** |
-| **`N`** | 야간 당직(Night Shift) 모니터링 & 아침 업무 브리핑 리포트 |
+| **`N`** | 야간 당직 & 아침 브리핑 — 자리를 비운 사이 마친 일과 오류로 멈춘 일 |
 | **`S` / 🪙 버튼** | 가구 & 고양이 상점 열기 |
 | **`A` / 🏆 버튼** | 40종 도전 과제(업적) 도감 확인 |
 | **📋 화이트보드** | 세션 대화에서 자동 추출된 실시간 할 일(TODO) 칸반 보드 열기 |
@@ -252,7 +252,7 @@ src/ClaudeOffice/
   ├── SettingsWindow.cs 트레이 전용 820×680 단독 투명 설정 윈도우
   ├── MainWindow.xaml 메인 WebView2 호스트 및 트레이 아이콘 관리
   └── wwwroot/        순수 HTML5 Canvas 픽셀 엔진 (office.js, office.css) · 휴대폰 페이지 · 소개 페이지 · 설치기
-tests/ClaudeOffice.Tests/ 154개 자동화 단위 테스트 (기록 해석, 말풍선, 통계, 위젯 배치, MCP, 보안)
+tests/ClaudeOffice.Tests/ 162개 자동화 단위 테스트 (기록 해석, 말풍선, 통계, 위젯 배치, MCP, 보안)
 ```
 
 ---

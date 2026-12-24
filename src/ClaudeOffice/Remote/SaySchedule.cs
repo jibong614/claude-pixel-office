@@ -37,8 +37,10 @@ internal sealed class SaySchedule
 
     public IReadOnlyList<ScheduledSay> Items { get { lock (_lock) return _items.OrderBy(x => x.At).ToList(); } }
 
-    public bool Add(string sid, string text, long at, DateTimeOffset now)
+    /// <param name="id">휴대폰이 미리 정한 번호(PC 가 받기 전에도 그 번호로 취소할 수 있게). 없으면 새로 만든다.</param>
+    public bool Add(string sid, string text, long at, DateTimeOffset now, string? id = null)
     {
+        if (id != null && (id.Length is < 8 or > 40 || !id.All(char.IsAsciiLetterOrDigit))) return false;
         text = text.Trim();
         if (text.Length > RemoteHub.MaxText) text = text[..RemoteHub.MaxText];
         long t = now.ToUnixTimeMilliseconds();
@@ -46,8 +48,8 @@ internal sealed class SaySchedule
         if (sid.Length == 0 || text.Length == 0 || at < t - 60_000 || at > t + (long)MaxAhead.TotalMilliseconds + 60_000) return false;
         lock (_lock)
         {
-            if (_items.Count >= MaxItems) return false;
-            _items.Add(new ScheduledSay(Guid.NewGuid().ToString("N")[..12], sid, text, at));
+            if (_items.Count >= MaxItems || id != null && _items.Any(x => x.Id == id)) return false;
+            _items.Add(new ScheduledSay(id ?? Guid.NewGuid().ToString("N")[..12], sid, text, at));
             Save();
         }
         return true;

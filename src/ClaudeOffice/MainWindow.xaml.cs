@@ -273,6 +273,8 @@ public partial class MainWindow : Window
         _remote.StopRequested += sid => Dispatcher.InvokeAsync(() => StopSession(sid));
         _remote.SetPet(App.Settings.Pet, App.Settings.PetSessionId);
         _remote.Changed += OnRemoteChanged;
+        _remote.Schedule = _schedule;
+        _remote.ScheduleChanged += () => Dispatcher.InvokeAsync(SendSchedule);
         OnRemoteChanged();
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
         if (!App.DemoMode)
@@ -316,6 +318,13 @@ public partial class MainWindow : Window
     private readonly SaySchedule _schedule = new(Path.Combine(App.DataDir, "schedule.json"));
 
     private void SendSchedule() => PostChat(new { type = "schedule", items = _schedule.Items });
+
+    /// <summary>PC 에서 예약이 바뀜 — 이 화면과 휴대폰 둘 다에.</summary>
+    private void ScheduleChanged()
+    {
+        SendSchedule();
+        OnRemoteChanged();
+    }
 
     /// <summary>지금 화면에 보이는 그 세션의 값 하나(act·entry …). 없으면 null.</summary>
     private string? SnapshotValue(string sid, string key)
@@ -373,7 +382,7 @@ public partial class MainWindow : Window
             notices.Add(new Notice(title, body, x.Sid));
             PostChat(new { type = "toast", icon = "⏰", duration = 6000, msg = title[2..] + " · " + body });
         }
-        SendSchedule();
+        ScheduleChanged();
         ShowNotices(notices);
     }
 
@@ -1171,6 +1180,22 @@ public partial class MainWindow : Window
         PostChat(new { type = "chat", id = sid, items = log?.Items, cut = log?.Cut ?? false });
     }
 
+    /// <summary>야간 당직의 아침 브리핑: 그 시간대에 끝난 일을 기록 파일에서 모아 본창에 준다.</summary>
+    private async Task SendNightAsync(long from, long to)
+    {
+        NightLog? log = null;
+        try
+        {
+            var min = DateTimeOffset.UtcNow.AddDays(-7);   // 켜 둔 채 잊었어도 일주일까지만
+            var a = DateTimeOffset.FromUnixTimeMilliseconds(from);
+            var b = DateTimeOffset.FromUnixTimeMilliseconds(to);
+            log = await Task.Run(() => NightReport.Build(_watcher.Root, (a < min ? min : a).UtcDateTime, b.UtcDateTime));
+            if (a < min) log = log with { Cut = true };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException) { }
+        PostChat(new { type = "night", from, items = log?.Items, cut = log?.Cut ?? false });
+    }
+
     private CancellationTokenSource? _finding;
 
     /// <summary>모든 대화에서 찾기: 새로 찾으면 앞의 것은 그만둔다. 결과는 본창에만 보낸다.</summary>
@@ -1537,14 +1562,14 @@ public partial class MainWindow : Window
                     {
                         if (!_schedule.Add(scSid.GetString() ?? "", scText.GetString() ?? "", at, DateTimeOffset.UtcNow))
                             PostChat(new { type = "toast", icon = "⏰", duration = 5000, msg = L.T("예약하지 못했어요 (24시간 안, 모두 20개까지)", "Couldn't schedule it (within 24 hours, up to 20 in total)") });
-                        SendSchedule();
+                        ScheduleChanged();
                     }
                     break;
                 case "sched-del":
                     if (!App.DemoMode && root.TryGetProperty("id", out var scId) && scId.GetString() is { Length: > 0 } delId)
                     {
                         _schedule.Remove(delId);
-                        SendSchedule();
+                        ScheduleChanged();
                     }
                     break;
                 case "broadcast-say":
@@ -1652,6 +1677,11 @@ public partial class MainWindow : Window
                 case "chat":   // 대화방: 이 세션의 지난 지시·답변을 기록 파일에서 읽어 화면에 준다
                     if (!App.DemoMode && root.TryGetProperty("id", out var chatEl) && chatEl.GetString() is { Length: > 0 } chatSid)
                         _ = SendChatAsync(chatSid);
+                    break;
+                case "night":   // 야간 당직의 아침 브리핑
+                    if (!App.DemoMode && root.TryGetProperty("from", out var nFrom) && nFrom.TryGetInt64(out var nightFrom)
+                        && root.TryGetProperty("to", out var nTo) && nTo.TryGetInt64(out var nightTo))
+                        _ = SendNightAsync(nightFrom, nightTo);
                     break;
                 case "find":   // 모든 대화에서 찾기
                     if (!App.DemoMode && root.TryGetProperty("q", out var fq) && fq.GetString() is { Length: > 0 and <= 200 } findText

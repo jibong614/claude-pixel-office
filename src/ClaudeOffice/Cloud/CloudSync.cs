@@ -412,7 +412,7 @@ internal sealed partial class CloudSync : IDisposable
     /// <summary>
     /// 휴대폰이 보낸 {v, iv, ct} 를 해독한다. AES-256-GCM(태그는 암호문 뒤 — WebCrypto 모양) — 키가 맞아야 풀리므로 QR 을 찍은 휴대폰이 보낸 것만 남는다.
     /// v=2 이상만 허용하며 경로·UID(inbox:&lt;uid&gt;)를 AAD 로 묶어 다른 경로의 암호문을 옮겨 넣는 재전송·다운그레이드 공격을 막는다.
-    /// k 가 없으면 별명·메모 {id, nick, memo, t}, 있으면 원격 {k: say|ok|no, sid, req, text, t, n}.
+    /// k 가 없으면 별명·메모 {id, nick, memo, t}, 있으면 원격 {k: say|ok|no|sched|…, sid, req, text, at, t, n}.
     /// </summary>
     private static object? TryDecrypt(string keyB64Url, string uid, JsonElement v)
     {
@@ -432,11 +432,12 @@ internal sealed partial class CloudSync : IDisposable
             var r = doc.RootElement;
             string? Text(string name, int max) =>
                 r.TryGetProperty(name, out var x) && x.ValueKind == JsonValueKind.String && x.GetString() is { } s ? (s.Length > max ? s[..max] : s) : null;
-            long t = r.TryGetProperty("t", out var tt) && tt.ValueKind == JsonValueKind.Number && tt.TryGetInt64(out var tv) ? tv : 0;
+            long Num(string name) => r.TryGetProperty(name, out var x) && x.ValueKind == JsonValueKind.Number && x.TryGetInt64(out var n) ? n : 0;
+            long t = Num("t");
 
             if (Text("k", 10) is { } kind)
-                return kind is "say" or "ok" or "no" or "away" or "stop" or "cancel"
-                    ? new RemoteMsg(kind, Text("sid", 100), Text("req", 40), Text("text", RemoteHub.MaxText), t, Text("n", 64))
+                return kind is "say" or "ok" or "no" or "away" or "stop" or "cancel" or "sched" or "unsched"
+                    ? new RemoteMsg(kind, Text("sid", 100), Text("req", 40), Text("text", RemoteHub.MaxText), t, Text("n", 64), Num("at"))
                     : null;
 
             var id = Text("id", 101);

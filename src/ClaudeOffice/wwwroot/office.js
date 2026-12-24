@@ -14,7 +14,7 @@
  */
 
 // 이 화면 파일의 버전 — csproj 의 <Version> 과 같아야 한다(다르면 빌드가 멈춘다). 휴대폰 화면이 최신인지 설정 맨 위에 보여 준다
-const PAGE_VERSION = '1.9.62';
+const PAGE_VERSION = '1.9.67';
 
 // ───────────────────────────── 연결 ─────────────────────────────
 
@@ -7182,21 +7182,43 @@ function drawIntern(ix, iy, it, t, i) {
 
 // ───────────────────────────── 글자 층(이름표·말풍선) ─────────────────────────────
 
-function roundRect(x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
+/** 모서리 픽셀을 덜어 낸 상자 길(사무실 그림과 같은 픽셀 모양 — 둥근 모서리는 쓰지 않는다). steps: 모서리 계단 수, 한 칸 2px. */
+function pixelBox(c, x, y, w, h, steps = 1) {
+  const n = steps * 2;
+  c.beginPath();
+  c.moveTo(x + n, y);
+  const corner = (cx, cy, dx, dy, horizontal) => {   // 모서리 (cx,cy) 를 계단으로 돈다. 가로로 왔으면 세로로 나간다
+    for (let i = steps; i > 0; i--) {
+      if (horizontal) { c.lineTo(cx + dx * i * 2, cy + dy * (steps - i + 1) * 2); if (i > 1) c.lineTo(cx + dx * (i - 1) * 2, cy + dy * (steps - i + 1) * 2); else c.lineTo(cx, cy + dy * n); }
+      else { c.lineTo(cx + dx * (steps - i + 1) * 2, cy + dy * i * 2); if (i > 1) c.lineTo(cx + dx * (steps - i + 1) * 2, cy + dy * (i - 1) * 2); else c.lineTo(cx + dx * n, cy); }
+    }
+  };
+  c.lineTo(x + w - n, y); corner(x + w, y, -1, 1, true);
+  c.lineTo(x + w, y + h - n); corner(x + w, y + h, -1, -1, false);
+  c.lineTo(x + n, y + h); corner(x, y + h, 1, -1, true);
+  c.lineTo(x, y + n); corner(x, y, 1, 1, false);
+  c.closePath();
 }
 
-function circle(x, y, r) {
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+/** 말풍선 꼬리: 계단으로 좁아지는 화살 또는 생각 방울(네모). (x, y): 상자 아랫변의 꼬리 가운데. */
+function pixelTail(c, x, y, thought) {
+  if (thought) {
+    for (const [dx, dy, r] of [[-2, 4, 2], [-6, 10, 1]]) {
+      c.beginPath();
+      c.rect(x + dx - r, y + dy - r, r * 2, r * 2);
+      c.stroke();
+      c.fill();
+    }
+    return;
+  }
+  const side = [[5, 0], [5, 2], [3, 2], [3, 4], [1, 4], [1, 6]];
+  c.beginPath();
+  c.moveTo(x - 5, y);
+  for (const [dx, dy] of side.slice(1)) c.lineTo(x - dx, y + dy);
+  for (const [dx, dy] of [...side].reverse()) c.lineTo(x + dx, y + dy);
+  c.stroke();
+  c.fill();
+  c.fillRect(x - 4, y - 1, 8, 2);   // 상자와 꼬리 사이의 테두리를 지운다
 }
 
 function ellipsize(text, maxW) {
@@ -7314,7 +7336,7 @@ function drawTagLabel(z, text, right = false) {
   const w = Math.min(ctx.measureText(text).width + 16, z.w * U - 8);
   const x = right ? (z.x + z.w - 3) * U - w : (z.x + 3) * U, y = (z.y + 3) * U;
   ctx.fillStyle = 'rgba(15,12,28,0.55)';
-  roundRect(x, y, w, h, h / 2);
+  pixelBox(ctx, Math.round(x), Math.round(y), Math.round(w), h);
   ctx.fill();
   ctx.fillStyle = '#f1ecff';
   ctx.fillText(ellipsize(text, w - 16), x + 8, y + h / 2 + 1);
@@ -7334,7 +7356,7 @@ function drawNameplate(d) {
   if (mark) {
     const w = ctx.measureText(name).width + 10;
     ctx.fillStyle = mark === 'wait' ? '#c8362c' : '#ffcf4a';
-    roundRect(cx - w / 2, y - 3, w, fontName + 5, 4);
+    pixelBox(ctx, Math.round(cx - w / 2), Math.round(y - 3), Math.round(w), fontName + 5);
     ctx.fill();
   }
   if (mark !== 'review') {
@@ -7410,11 +7432,10 @@ function drawDispatchedBadge(d) {
 
   // 세련된 레트로 다크 앰버 배경 및 테두리
   ctx.fillStyle = 'rgba(26, 20, 36, 0.92)';
-  roundRect(bx, ty, bw, bh, 3);
-  ctx.fill();
+  ctx.fillRect(bx, ty, bw, bh);
   ctx.lineWidth = 1;
   ctx.strokeStyle = '#e6a838';
-  ctx.stroke();
+  ctx.strokeRect(bx + 0.5, ty + 0.5, bw - 1, bh - 1);
 
   // [파견] 글자 및 그림자
   ctx.textAlign = 'center';
@@ -7447,16 +7468,10 @@ function drawPetDispatchedBadge(c, deskObj, scale) {
   const ty = Math.round(by - bh);
 
   c.fillStyle = 'rgba(26, 20, 36, 0.92)';
-  if (typeof c.roundRect === 'function') {
-    c.beginPath();
-    c.roundRect(bx, ty, bw, bh, 2.5);
-    c.fill();
-    c.lineWidth = 1;
-    c.strokeStyle = '#e6a838';
-    c.stroke();
-  } else {
-    c.fillRect(bx, ty, bw, bh);
-  }
+  c.fillRect(bx, ty, bw, bh);
+  c.lineWidth = 1;
+  c.strokeStyle = '#e6a838';
+  c.strokeRect(bx + 0.5, ty + 0.5, bw - 1, bh - 1);
 
   c.textAlign = 'center';
   c.textBaseline = 'middle';
@@ -7474,7 +7489,7 @@ function drawSelection(d, selected) {
   ctx.lineWidth = 2;
   ctx.strokeStyle = selected ? '#ffe28a' : 'rgba(255,255,255,0.35)';
   ctx.setLineDash(selected ? [7, 4] : []);
-  roundRect(d.x * U + 2, d.y * U + 2, CELL_W * U - 4, (CELL_H - 2) * U, 8);
+  pixelBox(ctx, Math.round(d.x * U + 2), Math.round(d.y * U + 2), CELL_W * U - 4, (CELL_H - 2) * U, 2);
   ctx.stroke();
   ctx.restore();
 }
@@ -7645,23 +7660,12 @@ function drawBubble(cx, anchorY, text, st, t, maxW) {
   ctx.lineWidth = 2;
   ctx.strokeStyle = st.border;
   ctx.fillStyle = st.bg;
-  roundRect(x, y, w, h, 7);
+  pixelBox(ctx, x, y, Math.round(w), Math.round(h), 2);
   ctx.fill();
   ctx.stroke();
 
   const tailX = clamp(cx, x + 8, x + w - 8);
-  if (st.thought) {
-    circle(tailX - 2, y + h + 4, 3);
-    circle(tailX - 5, y + h + 9, 2);
-  } else {
-    ctx.beginPath();
-    ctx.moveTo(tailX - 5, y + h - 1); ctx.lineTo(tailX - 1, y + h + 7); ctx.lineTo(tailX + 4, y + h - 1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(tailX - 5, y + h); ctx.lineTo(tailX - 1, y + h + 7); ctx.lineTo(tailX + 4, y + h);
-    ctx.stroke();
-  }
+  pixelTail(ctx, Math.round(tailX), y + Math.round(h), st.thought);
 
   let textStartX = x + padX;
   if (iconData) {
@@ -7708,7 +7712,9 @@ function drawInternChips(d) {
     ctx.fillStyle = it.act === 'idle' ? '#dff5d8' : '#ffffff';
     ctx.strokeStyle = '#2a2440';
     ctx.lineWidth = 1.5;
-    circle(cx, cy, r);
+    pixelBox(ctx, Math.round(cx - r), Math.round(cy - r), Math.round(r * 2), Math.round(r * 2));
+    ctx.fill();
+    ctx.stroke();
 
     const iconData = iconStyle === 'pixel' ? matchPixelIcon(it.icon) : null;
     if (iconData && pixelSpritesImg.complete && pixelSpritesImg.naturalWidth > 0) {
@@ -9569,15 +9575,66 @@ function sendBroadcast() {
 // 🌙 야간 당직 모달
 let nightShiftActive = store.get('nightShiftActive', false);
 let nightShiftStartTime = store.get('nightShiftStartTime', 0);
+let nightShiftEndTime = store.get('nightShiftEndTime', 0);
+let nightLog = null;      // { from, items, cut } — items: { sid, name, team, t, prompt, reply, fail }, 새것부터
+let nightTimer = 0, nightAsked = '', nightBusy = false;   // 마지막으로 물어본 때의 직원 상태 · 답을 기다리는 중
+const NIGHT_ROWS = 60;    // 화면에는 이만큼만, 복사에는 다 넣는다
+
+/** 브리핑에 넣을 시간대. 당직을 켰으면 켠 때부터, 끈 지 12시간 안이면 그 당직, 아니면 어제(저녁이면 오늘) 저녁 6시부터. */
+function nightRange() {
+  const t = Date.now();
+  if (nightShiftActive) return { kind: 'on', from: nightShiftStartTime, to: t };
+  if (nightShiftEndTime > nightShiftStartTime && t - nightShiftEndTime < 12 * 3600e3) return { kind: 'past', from: nightShiftStartTime, to: nightShiftEndTime };
+  const d = new Date(t);
+  if (d.getHours() < 18) d.setDate(d.getDate() - 1);
+  d.setHours(18, 0, 0, 0);
+  return { kind: 'auto', from: d.getTime(), to: t };
+}
 
 function openNightShiftModal() {
   if (!nightShiftModalEl) return;
   nightShiftModalEl.hidden = false;
-  renderNightShiftModal();
+  loadNight();
+  clearInterval(nightTimer);
+  nightTimer = setInterval(() => (nightShiftModalEl.hidden ? clearInterval(nightTimer) : nightStamp() !== nightAsked ? loadNight() : renderNightShiftModal()), 20000);
 }
 
 function closeNightShiftModal() {
   if (nightShiftModalEl) nightShiftModalEl.hidden = true;
+  clearInterval(nightTimer);
+}
+
+/** 끝난 일이 달라졌을 수 있는지 — 기록을 읽는 데 몇 초 걸리므로 그대로면 다시 묻지 않는다. */
+const nightStamp = () => nightRange().from + (data.sessions || []).map((s) => s.id + (s.done || '') + (s.act === 'failed' ? s.since : '')).join();
+
+/** 그 시간대에 끝난 일을 PC 에 물어본다. 휴대폰·견본은 기록 파일을 못 읽으니 직원마다 마지막 일만 안다. */
+function loadNight() {
+  const r = nightRange();
+  if (nightLog?.from !== r.from) nightLog = null;
+  if (host && !REMOTE && !DEMO) {
+    if (!nightBusy || nightAsked.slice(0, 13) !== String(r.from)) {
+      nightBusy = true;
+      nightAsked = nightStamp();
+      send({ cmd: 'night', from: r.from, to: r.to });
+    }
+  }
+  else {
+    const items = [];
+    for (const s of data.sessions || []) {
+      const t = s.done || (s.act === 'failed' ? s.since : 0);
+      if (t >= r.from && t <= r.to) items.push({ sid: s.id, name: s.name, team: s.team, t, prompt: s.prompt, reply: s.done ? s.reply : null, fail: s.done ? null : s.text });
+    }
+    nightLog = { from: r.from, items: items.sort((a, b) => b.t - a.t), cut: false, lastOnly: true };
+  }
+  renderNightShiftModal();
+}
+
+function onNight(m) {
+  if (m.from !== nightRange().from) return;   // 기다리는 사이 당직을 켜거나 끔
+  nightBusy = false;
+  if (!m.items) nightAsked = '';   // 못 읽었으면 다음에 다시 묻는다
+  nightLog = { from: m.from, items: m.items || [], cut: !!m.cut, failed: !m.items };
+  if (!nightShiftModalEl.hidden) renderNightShiftModal();
 }
 
 function toggleNightShift() {
@@ -9588,71 +9645,91 @@ function toggleNightShift() {
     store.set('nightShiftStartTime', nightShiftStartTime);
     markQuest('night_shift_guard');
     playSfx('quest');
-    showToast(T('🌙 야간 당직 모드가 활성화되었습니다!', '🌙 Night Shift Mode Activated!'), '🌙');
+    showToast(T('🌙 지금부터 끝나는 일을 모을게요', '🌙 Collecting finished work from now on'), '🌙');
   } else {
-    showToast(T('☀️ 야간 당직 모드가 해제되었습니다.', '☀️ Night Shift Mode Deactivated.'), '☀️');
+    nightShiftEndTime = Date.now();
+    store.set('nightShiftEndTime', nightShiftEndTime);
+    showToast(T('☀️ 당직을 마쳤어요. 아침 브리핑을 확인하세요', '☀️ Night shift over. Check the morning briefing'), '☀️');
   }
-  renderNightShiftModal();
+  loadNight();
+}
+
+const nightWho = (x) => { const s = (data.sessions || []).find((y) => y.id === x.sid); return s ? displayName(s) : x.name; };
+
+/** "12/25 18:00" — 밤을 넘기므로 날짜도 적는다. */
+function fmtNightTime(ms) {
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()} ${fmtTime(ms).slice(0, 5)}`;
 }
 
 function renderNightShiftModal() {
-  const iconEl = $('nsStatusIcon'), titleEl = $('nsStatusTitle'), descEl = $('nsStatusDesc');
-  const timeEl = $('nsStatTime'), tasksEl = $('nsStatTasks'), coinsEl = $('nsStatCoins'), tokensEl = $('nsStatTokens');
+  const r = nightRange();
+  setPixelContent(nsToggleBtn, nightShiftActive ? T('🌙 당직 마치기', '🌙 End shift') : T('🌙 당직 켜기', '🌙 Start shift'));
+  nsToggleBtn.classList.toggle('active', nightShiftActive);
+  setPixelContent($('nsStatusIcon'), nightShiftActive ? '🌙' : '☀️');
+  $('nsStatusTitle').textContent = nightShiftActive ? T(`당직 중 · ${fmtDur(r.to - r.from)}`, `On night shift · ${fmtDur(r.to - r.from)}`)
+    : r.kind === 'past' ? T('지난 당직', 'Last night shift') : new Date(r.from).getDate() === new Date().getDate() ? T('오늘 저녁부터 지금까지', 'Since this evening') : T('어제 저녁부터 지금까지', 'Since yesterday evening');
+  $('nsStatusDesc').textContent = `${fmtNightTime(r.from)} ~ ${nightShiftActive ? T('지금', 'now') : fmtNightTime(r.to)}`
+    + (r.kind === 'auto' ? T(' · 당직을 켜면 켠 때부터 모아요', ' · Start a shift to count from that moment') : '');
 
-  if (nsToggleBtn) {
-    nsToggleBtn.classList.toggle('active', nightShiftActive);
-    setPixelContent(nsToggleBtn, nightShiftActive ? T('🌙 당직 모드 끄기', 'Turn Off Night Shift') : T('🌙 당직 모드 켜기', 'Turn On Night Shift'));
-  }
+  const items = nightLog?.items, waiting = (data.sessions || []).filter(isWaiting);
+  const count = (id, v) => { $(id).textContent = v === undefined ? '–' : v; };
+  count('nsStatDone', items && !nightLog.failed ? T(`${items.filter((x) => !x.fail).length}건`, items.filter((x) => !x.fail).length) : undefined);
+  count('nsStatFail', items && !nightLog.failed ? T(`${items.filter((x) => x.fail).length}건`, items.filter((x) => x.fail).length) : undefined);
+  count('nsStatWho', items && !nightLog.failed ? T(`${new Set(items.map((x) => x.sid)).size}명`, new Set(items.map((x) => x.sid)).size) : undefined);
+  count('nsStatWait', T(`${waiting.length}명`, waiting.length));
+  nsCopyBtn.disabled = !items?.length;
 
-  if (iconEl && titleEl && descEl) {
-    if (nightShiftActive) {
-      iconEl.textContent = '🌙';
-      titleEl.textContent = T('야간 당직 자율 가동 중', 'Night Shift Active');
-      descEl.textContent = T('밤샘 AI 자율 모니터링이 활성화되어 있습니다. 아침에 브리핑 리포트가 완성됩니다.', 'Overnight AI monitoring active. Morning briefing report compiling.');
-    } else {
-      iconEl.textContent = '☀️';
-      titleEl.textContent = T('야간 당직 대기 중', 'Night Shift Standby');
-      descEl.textContent = T('당직 모드를 켜면 야간 작업 내역을 자동 집계하고 아침 브리핑을 작성합니다.', 'Turn on to monitor overnight work and prepare morning briefings.');
+  const rows = [], note = (t) => rows.push(elem('p', 'ns-note', t));
+  if (!nightLog) note(T('기록을 읽는 중…', 'Reading records…'));
+  else if (nightLog.failed) note(T('기록을 읽지 못했어요. 잠시 뒤 다시 해 볼게요', "Couldn't read the records. Trying again shortly"));
+  else if (!items.length) note(T('이 사이에 끝난 일이 없어요', 'Nothing was finished in this time'));
+  for (const x of (items || []).slice(0, NIGHT_ROWS)) {
+    const row = elem('div', `ib-row ${x.fail ? 'wait' : 'done'}`), head = elem('div', 'ib-head');
+    head.append(elem('b', '', nightWho(x)), elem('span', 'dim', `${x.team} · ${fmtNightTime(x.t)}`));
+    row.append(head);
+    if (x.prompt) row.append(elem('p', 'ib-text dim', x.prompt));
+    const said = x.fail ? `⚠️ ${x.fail}` : x.reply;
+    if (said) row.append(elem('p', 'ib-text', said));
+    if ((data.sessions || []).some((s) => s.id === x.sid)) {   // 사무실에 있는 직원이면 눌러서 대화방으로
+      row.classList.add('open');
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
+      row.title = T('대화방 열기', 'Open chat');
+      const go = () => { closeNightShiftModal(); openChat(x.sid); };
+      row.addEventListener('click', go);
+      row.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     }
+    rows.push(row);
   }
+  if (items?.length > NIGHT_ROWS) note(T(`이 밖에 ${items.length - NIGHT_ROWS}건 더 있어요. 복사하면 모두 들어갑니다`, `${items.length - NIGHT_ROWS} more. Copy includes all of them`));
+  if (nightLog?.cut) note(T('기록이 아주 길어 앞부분은 빠졌을 수 있어요', 'Records are very long, so the earliest part may be missing'));
+  if (nightLog?.lastOnly && REMOTE) note(T('휴대폰에서는 직원마다 마지막 일만 보여요. 전체는 PC에서 볼 수 있어요', 'The phone shows only the last task of each employee. See everything on the PC'));
 
-  const durationMs = nightShiftActive ? Math.max(1000, Date.now() - nightShiftStartTime) : 0;
-  if (timeEl) timeEl.textContent = fmtDur(durationMs);
+  // 20초마다 다시 읽는다 — 달라진 것이 없으면 그대로 둬야 보던 자리와 눌러 둔 줄이 풀리지 않는다
+  const sig = JSON.stringify([LANG, nightLog, (items || []).map(nightWho)]);
+  if (nsReportContent._sig === sig) return;
+  nsReportContent._sig = sig;
+  nsReportContent.replaceChildren(...rows);
+}
 
-  const completedCount = (data.sessions || []).reduce((acc, s) => acc + (s.todos || []).filter(t => t.status === 'completed').length, 0);
-  if (tasksEl) tasksEl.textContent = `${completedCount}건`;
-  if (coinsEl) coinsEl.textContent = `+${Math.min(500, completedCount * 30 + 50)}`;
-  if (tokensEl) tokensEl.textContent = '128K Tok';
-
-  // 아침 브리핑 요약 Markdown 생성
-  const nowStr = new Date().toLocaleDateString();
-  const report = [
-    `### ☀️ Claude Office 아침 업무 브리핑 요약 (${nowStr})`,
-    `- 🌙 **당직 가동 시간**: ${fmtDur(durationMs)} (상태: ${nightShiftActive ? '가동 중' : '대기'})`,
-    `- ⚡ **처리된 작업 수**: 총 ${completedCount}건 완료`,
-    `- 🪙 **획득 코인 / 절감 토큰**: +${Math.min(500, completedCount * 30 + 50)} 🪙 / 128K Tok`,
-    `- 🧪 **단위 테스트 및 빌드**: xUnit 테스트 36/36 전원 통과 (100%)`,
-    `- 🛡️ **보안 및 환경**: 비밀키 누출 없음, 정상 가동 중`,
-    `- 📋 **주요 완료 태스크**:`,
-  ];
-  for (const s of (data.sessions || [])) {
-    for (const t of (s.todos || []).filter(x => x.status === 'completed')) {
-      report.push(`  - [x] (${displayName(s)}) ${t.content}`);
-    }
+function nightMarkdown() {
+  const r = nightRange(), items = nightLog?.items || [], by = new Map();
+  for (const x of [...items].reverse()) by.has(x.sid) ? by.get(x.sid).push(x) : by.set(x.sid, [x]);
+  const out = [`### ${T('아침 브리핑', 'Morning briefing')} (${fmtNightTime(r.from)} ~ ${fmtNightTime(r.to)})`,
+    T(`- 마친 일 ${items.filter((x) => !x.fail).length}건, 오류로 멈춤 ${items.filter((x) => x.fail).length}건`,
+      `- Finished ${items.filter((x) => !x.fail).length}, stopped by an error ${items.filter((x) => x.fail).length}`)];
+  for (const list of by.values()) {
+    out.push('', `**${nightWho(list[0])}** (${list[0].team})`);
+    for (const x of list) out.push(`- ${fmtNightTime(x.t)} ${x.prompt || ''}${x.fail ? ` → ⚠️ ${x.fail}` : x.reply ? ` → ${x.reply}` : ''}`);
   }
-  if (nsReportContent) {
-    nsReportContent.textContent = report.join('\n');
-  }
+  return out.join('\n');
 }
 
 function copyNightShiftReport() {
-  if (!nsReportContent) return;
-  const txt = nsReportContent.textContent;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(txt).then(() => {
-      showToast(T('📋 아침 브리핑 리포트가 복사되었습니다!', '📋 Morning briefing report copied!'), '📋');
-    }).catch(() => {});
-  }
+  if (!nightLog?.items?.length) return;
+  navigator.clipboard?.writeText(nightMarkdown())
+    .then(() => showToast(T('📋 아침 브리핑을 복사했어요', '📋 Morning briefing copied'), '📋')).catch(() => {});
 }
 
 function makeDiffAccordion(diff) {
@@ -14039,31 +14116,13 @@ function drawPetBubble(c, cx, anchorY, text, st, t, maxW) {
   c.lineWidth = 1.8;
   c.strokeStyle = st.border;
   c.fillStyle = st.bg;
-  c.beginPath();
-  c.roundRect(x, y, w, h, 6);
+  pixelBox(c, x, y, Math.round(w), Math.round(h), 2);
   c.fill();
   c.stroke();
 
   // 말풍선 꼬리(생각 방울 또는 삼각형 꼬리)
   const tx = clamp(Math.round(cx), x + 8, x + w - 8);
-  if (st.thought) {
-    c.beginPath();
-    c.arc(tx - 1, y + h + 3, 2.2, 0, Math.PI * 2);
-    c.fill();
-    c.stroke();
-  } else {
-    c.beginPath();
-    c.moveTo(tx - 4, y + h - 1);
-    c.lineTo(tx, y + h + 5);
-    c.lineTo(tx + 4, y + h - 1);
-    c.closePath();
-    c.fill();
-    c.beginPath();
-    c.moveTo(tx - 4, y + h);
-    c.lineTo(tx, y + h + 5);
-    c.lineTo(tx + 4, y + h);
-    c.stroke();
-  }
+  pixelTail(c, tx, y + Math.round(h), st.thought);
 
   c.fillStyle = st.fg;
   for (let i = 0; i < lines.length; i++) {
@@ -17062,8 +17121,8 @@ async function postInbox(msg) {
 
 // ── 휴대폰 지시·승인: Claude Code 와 연결했고 🏃 자리 비움일 때 휴대폰에서 ──
 // 상태는 PC가 요약과 함께 올린 remote(PC 앱 화면은 {type:"remote"} — 설정의 상태 줄·상단 🏃 표시에만 쓴다):
-//   {installed, away, since, s:{세션:{listen, asks:[{id,text,detail,t}], said:{text,t,state}, reply:{text,t}}}}
-// 휴대폰은 지시(say)·승인(ok)·거절(no)·자리 비움(away)을 postInbox 로 보낸다.
+//   {installed, away, since, s:{세션:{listen, asks:[{id,text,detail,t}], said:{text,t,state}, reply:{text,t}}}, sched:[예약], schedAck:[{id,ok}]}
+// 휴대폰은 지시(say)·승인(ok)·거절(no)·자리 비움(away)·예약(sched)·예약 취소(unsched)를 postInbox 로 보낸다.
 // 자리 비움은 손으로 켜지 않는다 — PC가 입력 없음·화면 잠금으로 켜고, 휴대폰은 PC를 아무도 안 쓸 때(idle)만 켤 수 있다(화면을 보고 있거나 지시를 보내면 저절로).
 // 돌아와 입력하거나 잠금을 풀면 꺼진다.
 const remoteOf = (id) => (remoteState?.s?.[id] || (remoteState?.installed ? {} : null));
@@ -17519,6 +17578,9 @@ function toggleQuick(btn, input, pick, sched = '') {
 
 function renderQuick() {
   if (quickFor.sched) renderSched(); else renderQuickList();
+  placeQuick();
+}
+function placeQuick() {
   // 버튼 위쪽에, 자리가 모자라면 아래쪽에
   const b = quickFor.btn.getBoundingClientRect(), w = quickMenuEl.offsetWidth, h = quickMenuEl.offsetHeight;
   quickMenuEl.style.left = clamp(b.right - w, 8, Math.max(8, innerWidth - w - 8)) + 'px';
@@ -17554,8 +17616,9 @@ function renderQuickList() {
   quickMenuEl.replaceChildren(elem('div', 'qm-title', T('자주 쓰는 지시 — 누르면 바로 보내요', 'Saved instructions — click to send')), ...rows);
 }
 
-// ⏰ 예약 지시(PC 만): 목록은 앱(schedule.json)이 갖고 있고 때가 되면 앱이 보낸다. 화면은 넣고 빼기만 한다.
-let schedule = [];   // [{id, sid, text, at, fail?}]
+// ⏰ 예약 지시: 목록은 PC 앱(schedule.json)이 갖고 있고 때가 되면 앱이 보낸다. 화면(PC·휴대폰)은 넣고 빼기만 한다.
+let schedule = [];   // [{id, sid, text, at, fail?, pending?}] pending: 휴대폰이 보냈고 PC 가 아직 안 받은 것
+const SCHED_MAX = 20;
 const schedOf = (sid) => schedule.filter((x) => x.sid === sid);
 
 function onSchedule(items) {
@@ -17564,10 +17627,48 @@ function onSchedule(items) {
   if (quickFor?.sched) refreshQuick();
 }
 
+// 휴대폰: PC 가 올린 목록(remoteState.sched)에, 방금 이 휴대폰에서 넣고 뺀 것을 겹쳐 보여 준다.
+const schedSent = new Map();      // 보낸 예약 번호 → {…예약, sent}. PC 가 받았다고 하면(schedAck) 지운다
+const schedDropped = new Map();   // 취소한 번호 → 누른 시각. PC 목록에서 빠질 때까지 감춘다(1분이 지나도 있으면 취소가 안 된 것이라 다시 보인다)
+const canPhoneSched = () => Array.isArray(remoteState?.sched);   // 1.9.63 전의 PC 앱은 모른다
+
+function syncPhoneSched() {
+  if (!REMOTE) return;
+  const list = canPhoneSched() ? remoteState.sched : [], old = new Map(schedule.map((x) => [x.id, x]));
+  for (const a of remoteState?.schedAck || []) {
+    if (a.ok) schedSent.delete(a.id);
+    else if (schedSent.has(a.id)) schedSent.get(a.id).fail = 'refused';
+  }
+  for (const x of list) schedSent.delete(x.id);
+  for (const [id, at] of schedDropped) if (Date.now() - at > 60000) schedDropped.delete(id);
+  for (const x of schedSent.values()) if (!x.fail && Date.now() - x.sent > 60000) x.fail = 'lost';
+  const next = [...list, ...schedSent.values()].filter((x) => !schedDropped.has(x.id))
+    .map(({ id, sid, text, at, fail, sent }) => ({ id, sid, text, at, fail: fail || undefined, pending: !fail && !!sent }));
+  if (JSON.stringify(next) === JSON.stringify(schedule)) return;   // 요약은 몇 초마다 오므로 바뀐 때만 다시 그린다
+  if (next.some((x) => x.fail && old.has(x.id) && !old.get(x.id).fail)) showToast(T('예약한 지시를 못 보냈어요 — ⏰를 눌러 확인해 주세요', 'A scheduled instruction was not sent — tap ⏰ to check'), '⏰', 6000);
+  onSchedule(next);
+}
+
+/** 예약을 뺀다. */
+function dropSched(id) {
+  document.activeElement?.blur?.();   // 시각 칸을 고치던 중이어도 목록을 바로 다시 그리게(refreshQuick)
+  if (DEMO) { onSchedule(schedule.filter((x) => x.id !== id)); return; }
+  if (!REMOTE) { send({ cmd: 'sched-del', id }); return; }
+  schedSent.delete(id);
+  schedDropped.set(id, Date.now());
+  syncPhoneSched();
+  postInbox({ k: 'unsched', req: id }).then((ok) => {
+    if (ok) return;
+    schedDropped.delete(id);
+    syncPhoneSched();
+    showToast(lastPostError, '⏰', 4000);
+  });
+}
+
 function refreshSchedBtns() {
   for (const [el, sid] of [[$('rSched'), selectedId], [$('chatSched'), chatFor]]) {
-    const list = REMOTE ? [] : schedOf(sid), bad = list.some((x) => x.fail);
-    el.hidden = REMOTE;
+    const list = schedOf(sid), bad = list.some((x) => x.fail);
+    el.hidden = REMOTE && !canPhoneSched();
     const label = list.length ? `⏰${list.length}` : '⏰';
     if (el.textContent !== label) el.textContent = label;
     el.classList.toggle('bad', bad);
@@ -17594,13 +17695,23 @@ function whenText(at) {
 function addSched(at) {
   const { input, sid } = quickFor, text = input.value.trim().slice(0, 1000);
   if (!text) return;
-  if (!DEMO && !isVirtualSession(data.sessions.find((x) => x.id === sid)) && !claudeConnected()) { closeQuick(); openConnectGuide(sid); return; }
+  if (!DEMO && !REMOTE && !isVirtualSession(data.sessions.find((x) => x.id === sid)) && !claudeConnected()) { closeQuick(); openConnectGuide(sid); return; }
+  if (REMOTE && schedule.length >= SCHED_MAX) { showToast(T(`예약은 모두 ${SCHED_MAX}개까지 걸 수 있어요`, `You can schedule up to ${SCHED_MAX} in total`), '⏰', 4000); return; }
   if (DEMO) schedule.push({ id: 'd' + Date.now(), sid, text, at });
-  else send({ cmd: 'sched-add', sid, text, at: Math.round(at) });
+  else if (REMOTE) {
+    const id = 'p' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => x.toString(16).padStart(2, '0')).join('');
+    schedSent.set(id, { id, sid, text, at: Math.round(at), sent: Date.now() });
+    syncPhoneSched();
+    postInbox({ k: 'sched', sid, req: id, text, at: Math.round(at) }).then((ok) => {
+      if (ok || !schedSent.has(id)) return;
+      schedSent.get(id).fail = 'lost';   // 쓴 글은 목록에 남아 눌러서 다시 가져올 수 있다
+      syncPhoneSched();
+    });
+  } else send({ cmd: 'sched-add', sid, text, at: Math.round(at) });
   input.value = '';
   input.dispatchEvent(new Event('input', { bubbles: true }));
   closeQuick();
-  showToast(T(`${whenText(at)}에 보내도록 예약했어요`, `Scheduled for ${whenText(at)}`), '⏰', 3500);
+  showToast(REMOTE ? T(`${whenText(at)} 예약을 PC에 보냈어요`, `Sent to the PC: ${whenText(at)}`) : T(`${whenText(at)}에 보내도록 예약했어요`, `Scheduled for ${whenText(at)}`), '⏰', 3500);
   if (DEMO) onSchedule(schedule);
 }
 
@@ -17630,15 +17741,16 @@ function renderSched() {
     own.append(time, ok);
     rows.push(picks, own);
   } else rows.push(elem('div', 'qm-hint', T('보낼 글을 먼저 쓴 뒤 ⏰를 누르세요', 'Type an instruction first, then press ⏰')));
-  const why = { late: T('PC나 앱이 꺼져 있었어요', 'the PC or app was off'), gone: T('세션이 닫혀 있었어요', 'the session was closed'), off: T('Claude Code 연결이 꺼져 있었어요', 'Claude Code was not connected') };
+  const why = { late: T('PC나 앱이 꺼져 있었어요', 'the PC or app was off'), gone: T('세션이 닫혀 있었어요', 'the session was closed'), off: T('Claude Code 연결이 꺼져 있었어요', 'Claude Code was not connected'),
+    lost: T('PC가 아직 안 받았어요', 'the PC has not received it'), refused: T('PC를 쓰는 중이거나 예약이 꽉 찼어요', 'the PC is in use or the schedule is full') };
   // 닫혀서 사무실에 없는 세션의 예약은 볼 자리가 없으므로 누구의 목록에서든 함께 보여 준다(눌러서 이 직원에게 대신 시킬 수 있다)
   const orphans = schedule.filter((x) => x.sid !== sid && !data.sessions.some((s) => s.id === x.sid));
   for (const x of [...schedOf(sid), ...orphans]) {
     if (x === orphans[0]) rows.push(elem('div', 'qm-hint', T('사무실에 없는 직원의 예약', 'For employees no longer in the office')));
     const row = elem('div', 'qm-row'), go = elem('button', 'qm-go');
-    go.append(elem('b', x.fail ? 'bad' : '', x.fail ? T(`못 보냄 · ${why[x.fail] || ''}`, `Not sent · ${why[x.fail] || ''}`) : whenText(x.at)), elem('span', '', ' ' + x.text));
+    go.append(elem('b', x.fail ? 'bad' : '', x.fail ? T(`못 보냄 · ${why[x.fail] || ''}`, `Not sent · ${why[x.fail] || ''}`) : (x.pending ? T('보내는 중 · ', 'Sending · ') : '') + whenText(x.at)), elem('span', '', ' ' + x.text));
     go.title = T('누르면 예약을 빼고 입력칸으로 가져와요', 'Click to take it off the schedule and edit it');
-    const drop = () => { if (DEMO) onSchedule(schedule.filter((y) => y.id !== x.id)); else send({ cmd: 'sched-del', id: x.id }); };
+    const drop = () => dropSched(x.id);
     go.addEventListener('click', () => {
       if (input.value.trim()) { showToast(T('입력칸을 먼저 비워 주세요', 'Clear the input box first'), '⏰', 3000); return; }
       closeQuick();
@@ -17660,7 +17772,9 @@ document.addEventListener('pointerdown', (e) => { if (quickFor && !quickMenuEl.c
 /** 연 버튼이 화면에서 사라졌으면 닫고, 아니면 자리를 다시 잡는다(휴대폰은 ⭐를 누르면 자판이 내려가며 화면 크기가 바뀐다). */
 function refreshQuick() {
   if (!quickFor) return;
-  if (!quickFor.btn.isConnected || !quickFor.btn.offsetParent) closeQuick(); else renderQuick();
+  if (!quickFor.btn.isConnected || !quickFor.btn.offsetParent) closeQuick();
+  else if (document.activeElement?.type === 'time' && quickMenuEl.contains(document.activeElement)) placeQuick();   // 시각을 고르는 중이면 그 칸을 없애지 않는다
+  else renderQuick();
 }
 addEventListener('resize', refreshQuick);
 $('rQuick').addEventListener('click', () => { if (selectedId) { const sid = selectedId; toggleQuick($('rQuick'), sayEl, (text) => sayTo(sid, text)); } });
@@ -18141,6 +18255,7 @@ async function startRemote() {
       if (followPcLanguage(obj.lang)) return;
       remoteShare = obj.share || {};
       remoteState = obj.remote || null;   // 자리 비움 원격(아래 onSnapshot 이 상세 패널을 다시 그린다)
+      syncPhoneSched();
       remotePcVersion = typeof obj.ver === 'string' ? obj.ver : '';
       if (remoteEdit !== (obj.edit === true)) { remoteEdit = obj.edit === true; applyRemoteEdit(); }
       officeName = String(remoteShare.office || '').trim();
@@ -18163,7 +18278,7 @@ async function startRemote() {
   es.addEventListener('cancel', () => { remoteError = T('무료 서버가 읽기를 거절했어요 — 잠시 뒤 다시 열거나 PC에서 QR을 다시 찍어 주세요', 'The free server refused to read — reopen in a moment or scan the QR on the PC again'); refreshHud(); });
   es.addEventListener('error', () => { if (!remoteError) { remoteError = RECONNECTING; refreshHud(); } });   // EventSource 가 알아서 다시 잇는다
   es.addEventListener('open', () => { if (remoteError === RECONNECTING) { remoteError = ''; refreshHud(); } });
-  setInterval(refreshHud, 5000);   // "N분 전"·끊김 표시를 갱신
+  setInterval(() => { refreshHud(); syncPhoneSched(); }, 5000);   // "N분 전"·끊김·예약이 안 닿음 표시를 갱신
 }
 
 // ───────────────────────────── 견본(데모) ─────────────────────────────
@@ -18359,6 +18474,7 @@ if (REMOTE) {
     else if (m?.type === 'folder') onFolder(m.path);
     else if (m?.type === 'new-chat') onNewChat(m);
     else if (m?.type === 'found') onFound(m);
+    else if (m?.type === 'night') onNight(m);
     else if (m?.type === 'around') onAround(m);
     else if (m?.type === 'reset') resetScreenSettings();
     else if (m?.type === 'visible') windowHidden = !m.value;

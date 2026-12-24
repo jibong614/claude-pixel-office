@@ -577,8 +577,42 @@ internal sealed class RemoteHub
                 case "ok" when m.Req != null: DecideCore(m.Req, allow: true, m.Text, fromPc: false); break;
                 case "no" when m.Req != null: DecideCore(m.Req, allow: false, m.Text, fromPc: false); break;
                 case "away": AwayFromPhone(); break;
+                case "sched" when m.Sid != null && m.Req != null && !string.IsNullOrWhiteSpace(m.Text): ScheduleFromPhone(m.Sid, m.Text, m.At, m.Req); break;
+                case "unsched" when m.Req != null:
+                    if (Schedule?.Remove(m.Req) != true) break;
+                    Log("unsched-phone", "-", m.Req);
+                    ScheduleChanged?.Invoke();
+                    Notify();
+                    break;
             }
         }
+    }
+
+    // ───────────────────────── ⏰ 휴대폰에서 건 예약 ─────────────────────────
+
+    /// <summary>예약 목록(PC 화면과 함께 쓴다). 휴대폰이 볼 수 있게 상태에 함께 싣는다.</summary>
+    public SaySchedule? Schedule { get; set; }
+
+    /// <summary>휴대폰이 예약을 넣거나 뺐다. 올리기 스레드에서 불린다.</summary>
+    public event Action? ScheduleChanged;
+
+    private readonly List<(string Id, bool Ok)> _schedAcks = [];   // 휴대폰이 보낸 예약을 받았는지(최근 20건) — 이미 보내져 목록에 없는 것도 받은 줄 알게
+
+    private void ScheduleFromPhone(string sid, string text, long at, string id)
+    {
+        bool allowed;
+        // 지시와 같은 조건: 누가 PC 를 쓰는 동안에는 휴대폰에서 끼어들지 않는다. 예약만으로 자리 비움을 켜지는 않는다
+        lock (_lock) allowed = _away || _pcIdle || sid.StartsWith("mcp_", StringComparison.OrdinalIgnoreCase);
+        // SaySchedule 은 자기 잠금 안에서 이 허브에 묻기도 하므로(TakeDue) _lock 밖에서 부른다
+        bool ok = allowed && Schedule?.Add(sid, text, at, DateTimeOffset.UtcNow, id) == true;
+        lock (_lock)
+        {
+            _schedAcks.Add((id, ok));
+            if (_schedAcks.Count > 20) _schedAcks.RemoveAt(0);
+        }
+        Log(ok ? "sched-phone" : "sched-refused", sid, text);
+        if (ok) ScheduleChanged?.Invoke();
+        Notify();
     }
 
     /// <summary>
@@ -807,13 +841,15 @@ internal sealed class RemoteHub
     }
 
     /// <summary>
-    /// 화면·휴대폰에 보낼 상태: {installed, away, since, idle, auto, s:{세션:{listen, asks:[{id,text,detail,t}], said:{text,t,state}, reply:{text,t}}}}.
+    /// 화면·휴대폰에 보낼 상태: {installed, away, since, idle, auto, s:{세션:{listen, asks:[{id,text,detail,t}], said:{text,t,state}, reply:{text,t}}},
+    /// sched:[{id,sid,text,at,fail?}] 예약 목록, schedAck:[{id,ok}] 휴대폰이 건 예약을 받았는지}.
     /// idle: PC 를 아무도 안 쓰는 중(휴대폰이 자리 비움을 켤 수 있음), auto: 입력이 없으면 몇 분 뒤 저절로 자리 비움(0 = 끔).
     /// 세션 상태는 원격이 켜져 있을 때만 싣는다(Claude 의 답 글이 들어 있어서).
     /// </summary>
     public string StateJson()
     {
         bool installed = Installed;
+        var sched = installed ? Schedule?.Items : null;   // _lock 밖에서(ScheduleFromPhone 참고)
         lock (_lock)
         {
             var s = new Dictionary<string, object>();
@@ -834,7 +870,9 @@ internal sealed class RemoteHub
                 }
             }
             return JsonSerializer.Serialize(new { installed, away = _away && installed, since = SnapshotBuilder.Ms(_awaySinceUtc),
-                                                  idle = _pcIdle && installed, auto = _autoMinutes, s }, JsonOptions);
+                                                  idle = _pcIdle && installed, auto = _autoMinutes, s,
+                                                  sched = sched?.Select(x => new { id = x.Id, sid = x.Sid, text = x.Text, at = x.At, fail = x.Fail }),
+                                                  schedAck = _schedAcks.Select(x => new { id = x.Id, ok = x.Ok }) }, JsonOptions);
         }
     }
 
@@ -1139,6 +1177,7 @@ internal sealed class RemoteHub
 
 /// <summary>
 /// 휴대폰에서 보낸 원격 메시지 하나(CloudSync 가 해독한 것). Kind: say(지시 — Sid 세션에 Text) | ok(승인) | no(거절, Text 는 대신 할 일) — Req 는 승인 요청 번호.
+/// sched(예약 — At 시각에 Sid 세션에 Text) | unsched(예약 취소) — Req 는 예약 번호.
 /// T: 보낸 시각(ms), N: 한 번만 쓰는 무작위 값(같은 메시지를 두 번 처리하지 않게).
 /// </summary>
-internal sealed record RemoteMsg(string Kind, string? Sid, string? Req, string? Text, long T, string? N);
+internal sealed record RemoteMsg(string Kind, string? Sid, string? Req, string? Text, long T, string? N, long At = 0);

@@ -96,6 +96,12 @@ internal sealed class TranscriptState
     /// <summary>지금 지시의 단계: 0 없음, 1 파악(읽기·생각), 2 작업(수정·실행), 3 보고(응답 완료).</summary>
     public int Stage;
 
+    /// <summary>끝난 일 목록. 아침 브리핑을 만들 때만 채운다(평소에는 null 이라 쌓지 않는다).</summary>
+    public List<FinishItem>? Finished;
+
+    /// <summary>이 기록에서 읽은 지시의 수.</summary>
+    public int Prompts;
+
     public readonly Dictionary<string, PendingTool> Pending = new(StringComparer.Ordinal);
     public readonly List<LogItem> Recent = new();
 

@@ -242,7 +242,7 @@ internal static class SnapshotBuilder
             tools.OrderByDescending(kv => kv.Value).Take(6).Select(kv => new ToolCountDto(kv.Key, kv.Value)).ToList());
     }
 
-    private static string NameOf(TranscriptState s)
+    internal static string NameOf(TranscriptState s)
     {
         if (s.CustomTitle != null) return s.CustomTitle;
         if (s.AgentName != null) return s.AgentName;
@@ -254,7 +254,7 @@ internal static class SnapshotBuilder
     /// 작업 폴더의 마지막 두 단계를 팀 이름으로 쓴다(예: C:\Projects\acme\web-shop → acme/web-shop).
     /// 구분자를 '/'로 쓰는 이유: 맑은 고딕은 '\'를 '₩'로 그린다.
     /// </summary>
-    private static string TeamOf(TranscriptState s)
+    internal static string TeamOf(TranscriptState s)
     {
         if (string.IsNullOrWhiteSpace(s.Cwd))
             return Path.GetFileName(Path.GetDirectoryName(s.FilePath)) ?? L.T("기타", "Other");

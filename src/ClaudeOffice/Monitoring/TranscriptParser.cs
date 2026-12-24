@@ -158,6 +158,7 @@ internal static partial class TranscriptParser
         {
             s.LastPrompt = "📱 " + ToolCatalog.Clip(Spaces().Replace(fromPhone, " "), 300);
             s.LastPromptFromPhone = true;
+            s.Prompts++;
             s.DoneUtc = default;
             s.Stage = 1;
             s.SetBase(Activity.Thinking, "💭", L.T("생각 중", "Thinking"), ts);
@@ -170,6 +171,7 @@ internal static partial class TranscriptParser
 
         s.LastPrompt = clean;
         s.LastPromptFromPhone = false;
+        s.Prompts++;
         s.DoneUtc = default;
         s.Stage = 1;
         s.SetBase(Activity.Thinking, "💭", L.T("생각 중", "Thinking"), ts);
@@ -202,6 +204,7 @@ internal static partial class TranscriptParser
                 ? string.Join(" ", ec.EnumerateArray().Select(b => Str(b, "text")).Where(t => !string.IsNullOrWhiteSpace(t))) : "";
             var stopped = FailText(Str(r, "error"), why);
             s.SetBase(Activity.Failed, "⚠️", stopped, ts);
+            s.Finished?.Add(new FinishItem(s.Prompts, Str(msg, "id"), ts, s.LastPrompt, null, stopped));
             s.Log(ts, "⚠️", why.Length > 0 ? $"{stopped} — {ToolCatalog.Clip(Spaces().Replace(why, " "), 80)}" : stopped);
             return;
         }
@@ -290,6 +293,7 @@ internal static partial class TranscriptParser
             s.Stage = 3;
             s.SetBase(Activity.Idle, "☕", L.T("대기 중", "Standing by"), ts);
             var mid = Str(msg, "id");
+            s.Finished?.Add(new FinishItem(s.Prompts, mid, ts, s.LastPrompt, s.LastReply, null));
             if (mid is null || mid != s.LastCompletedMessageId)
             {
                 s.LastCompletedMessageId = mid;
