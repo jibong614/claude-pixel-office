@@ -82,15 +82,29 @@ internal static class SnapshotBuilder
 
         // 먼저 출근한 순서대로 책상을 준다(자리가 들쭉날쭉하지 않도록).
         // 파일 수정 시각은 최근이어도(세션 목록을 열면 메타데이터 줄이 덧붙는다) 마지막 대화가 오래됐으면 숨긴다.
-        var sessions = all.Where(s => s.ParentId == null && s.Seen && now - s.LastActivityUtc <= window)
-                          .OrderBy(s => s.StartedUtc).ThenBy(s => s.Id, StringComparer.Ordinal)
-                          .Select(s => ToDto(s, interns[s.Id], now, hooksOn))
-                          .ToList();
+        var shown = all.Where(s => s.ParentId == null && s.Seen && now - s.LastActivityUtc <= window)
+                       .OrderBy(s => s.StartedUtc).ThenBy(s => s.Id, StringComparer.Ordinal).ToList();
+        var copied = ClaimCopied(shown);
+        var sessions = shown.Select(s => ToDto(s, interns[s.Id], [s.Today, .. copied[s.Id]], now, hooksOn)).ToList();
 
         return JsonSerializer.Serialize(new SnapshotDto(Ms(now), hooks, sessions), JsonOptions);
     }
 
-    private static EmployeeDto ToDto(TranscriptState s, IEnumerable<TranscriptState> interns, DateTime now, bool hooksOn)
+    /// <summary>
+    /// 베껴 온 앞 대화의 몫을 누가 셀지 정한다. 원래 대화가 사무실에 있으면 아무도 세지 않고(그 직원이 센다),
+    /// 없으면 가장 뒤까지 베낀 직원 하나만 센다 — 같은 일이 여러 직원에게서 되풀이되어 시간과 비용이 부풀지 않게.
+    /// </summary>
+    private static ILookup<string, DayStats> ClaimCopied(List<TranscriptState> shown)
+    {
+        var here = shown.Select(s => s.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return shown.SelectMany(s => (s.Copied ?? []).Select(c => (Sid: s.Id, Origin: c.Key, Stats: c.Value)))
+                    .Where(x => !here.Contains(x.Origin))
+                    .GroupBy(x => x.Origin, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.MaxBy(x => x.Stats.LastUtc))
+                    .ToLookup(x => x.Sid, x => x.Stats, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static EmployeeDto ToDto(TranscriptState s, IEnumerable<TranscriptState> interns, List<DayStats> own, DateTime now, bool hooksOn)
     {
         var (act, icon, text, since) = View(s, now, hooksOn);
         var name = NameOf(s);
@@ -137,9 +151,9 @@ internal static class SnapshotBuilder
             Recent: s.Recent.AsEnumerable().Reverse().Take(RecentToSend)
                      .Select(x => new LogDto(Ms(x.Utc), x.Icon, TranscriptParser.RedactSecrets(x.Text) ?? x.Text)).ToList(),
             Interns: internDtos,
-            Today: RangeDay(s, internList, today, today),
-            Yesterday: RangeDay(s, internList, today.AddDays(-1), today.AddDays(-1)),
-            Week: RangeDay(s, internList, today.AddDays(-6), today),
+            Today: RangeDay(own, internList, today, today),
+            Yesterday: RangeDay(own, internList, today.AddDays(-1), today.AddDays(-1)),
+            Week: RangeDay(own, internList, today.AddDays(-6), today),
             Thinking: TranscriptParser.RedactSecrets(s.LastThinking),
             Todos: s.Todos?.Select(t => new TodoDto(t.Content, t.Status)).ToList(),
             Secret: s.HasSecret,
@@ -212,7 +226,7 @@ internal static class SnapshotBuilder
     }
 
     /// <summary>세션과 그 인턴들의 지정 기간 기록을 합친다(일한 시간·지시는 세션 것만, 도구·토큰은 인턴 몫까지). 기록이 없으면 null.</summary>
-    private static DayDto? RangeDay(TranscriptState s, IReadOnlyList<TranscriptState> interns, DateTime fromLocalDate, DateTime toLocalDate)
+    private static DayDto? RangeDay(List<DayStats> own, IReadOnlyList<TranscriptState> interns, DateTime fromLocalDate, DateTime toLocalDate)
     {
         long work = 0;
         int prompts = 0;
@@ -220,7 +234,7 @@ internal static class SnapshotBuilder
         var tools = new Dictionary<string, int>(StringComparer.Ordinal);
         bool any = false;
 
-        foreach (var b in s.Today.GetRange(fromLocalDate, toLocalDate))
+        foreach (var b in own.SelectMany(x => x.GetRange(fromLocalDate, toLocalDate)))
         {
             any = true;
             work += b.WorkMs;

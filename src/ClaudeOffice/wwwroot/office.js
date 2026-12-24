@@ -14,7 +14,7 @@
  */
 
 // 이 화면 파일의 버전 — csproj 의 <Version> 과 같아야 한다(다르면 빌드가 멈춘다). 휴대폰 화면이 최신인지 설정 맨 위에 보여 준다
-const PAGE_VERSION = '1.9.67';
+const PAGE_VERSION = '1.9.70';
 
 // ───────────────────────────── 연결 ─────────────────────────────
 
@@ -10510,8 +10510,207 @@ if (btnTestClockInGpt) {
   });
 }
 
-// 📢 업데이트 뉴스 (Changelog & Announcement Board)
+// 📢 업데이트 뉴스 — 최신이 위. 버전을 올릴 때마다 docs/CHANGELOG.md 의 내용을 쉬운 말로 한 건 적는다.
+// 지금 버전의 소식이 없으면 빌드가 멈추고(csproj), 날짜가 CHANGELOG 와 다르면 단위 시험이 실패한다.
+const news = (ver, date, title, enTitle, items) =>
+  ({ id: 'v' + ver, ver: 'v' + ver, date, title, enTitle, items: items.map((x) => x[0]), enItems: items.map((x) => x[1]) });
 const UPDATE_NEWS = [
+  news('1.9.70', '2026-12-25', '업데이트 뉴스가 다시 이어집니다', 'Update News Is Back', [
+    ['1.9.31에서 멈춰 있던 뉴스를 채웠어요. 앞으로는 새 버전마다 소식이 함께 나와요',
+     'News had stopped at 1.9.31. It is filled in now, and every new version comes with its news'],
+    ['지난 소식의 날짜를 실제로 나온 날짜로 바로잡았어요',
+     'Past news now shows the actual release dates'],
+  ]),
+  news('1.9.69', '2026-12-25', '근무 일지의 시간·비용을 바르게 셉니다', 'Work Log Time and Cost Counted Correctly', [
+    ['이어받거나 갈라져 나온 대화의 앞부분을 두 번 더하지 않아요. 갈라져 나온 직원은 레벨이 내려갈 수 있어요',
+     'The copied first part of resumed or forked conversations is no longer counted twice. Forked employees may drop a level'],
+    ['자정을 걸쳐 한 일의 시간도 빠지지 않아요',
+     'Work that runs past midnight is counted too'],
+  ]),
+  news('1.9.68', '2026-12-25', '한 해를 실제로 세는 연말 결산', 'A Year in Review From Real Records', [
+    ['일한 시간, 지시, 가장 바빴던 날, 달마다 일한 시간을 이 PC에 남은 기록으로 보여 줘요(메뉴 ⋯ → 연말 결산)',
+     'Time worked, instructions, busiest day and month by month, counted from records on this PC (menu ⋯ → Year in Review)'],
+    ['날마다 숫자만 적어 두기 때문에 Claude Code가 오래된 대화를 지워도 남아요',
+     'Only daily numbers are kept, so they stay even after Claude Code deletes old conversations'],
+  ]),
+  news('1.9.67', '2026-12-25', '야간 당직의 아침 브리핑이 실제 기록을 읽습니다', 'Night Shift Briefing Reads Real Records', [
+    ['밤사이 마친 일과 오류로 멈춘 일을 직원별 지시·답과 함께 보여 줘요. 줄을 누르면 대화방이 열려요',
+     'See what finished or failed overnight for each employee, with the instruction and answer. Click a line to open the chat'],
+    ['당직을 켜는 것을 잊었어도 어제 저녁 6시부터 끝난 일이 저절로 나와요',
+     'Forgot to turn it on? Work finished since 6 PM yesterday still shows up'],
+  ]),
+  news('1.9.66', '2026-12-25', '야간 당직 창에서 실제와 다른 숫자를 뺐습니다', 'Inaccurate Night Shift Numbers Removed', [
+    ['"야간 코인"과 "토큰 절감량"을 빼고, 가동 시간과 처리한 작업만 보여 줘요',
+     '"Night coins" and "tokens saved" are gone. Only running time and finished tasks remain'],
+  ]),
+  news('1.9.65', '2026-12-25', '아침 브리핑에서 사실과 다른 두 줄을 뺐습니다', 'Two Untrue Briefing Lines Removed', [
+    ['실제 결과와 상관없이 늘 적히던 시험 통과와 비밀키 점검 문구를 뺐어요',
+     'Removed the test-pass and secret-check lines that appeared no matter what really happened'],
+  ]),
+  news('1.9.64', '2026-12-25', '화면을 픽셀 게임 창 모양으로 통일했습니다', 'Pixel Game Look Across the App', [
+    ['모든 창·버튼·말풍선이 사무실 그림과 같은 각진 모양이 되고, 버튼은 누르면 들어가요',
+     'Windows, buttons and bubbles are now square like the office art, and buttons press in'],
+    ['창을 열면 음악 막대가 창을 덮지 않게 숨어요. 소리는 그대로 나와요',
+     'The music bar hides while a window is open. The music keeps playing'],
+  ]),
+  news('1.9.63', '2026-12-25', '휴대폰에서도 예약 지시', 'Scheduled Instructions on the Phone', [
+    ['휴대폰의 직원 상세와 대화방에서 ⏰로 예약을 걸고, 보고, 취소해요',
+     'Set, view and cancel schedules with ⏰ from employee details and chat on your phone'],
+    ['걸어 둔 예약은 PC로 돌아와도 정한 시각에 가요',
+     'Schedules still go out on time after you return to the PC'],
+  ]),
+  news('1.9.62', '2026-12-25', '새 직원 부르기', 'Hire a New Employee', [
+    ['메뉴 ⋯에서 폴더를 고르고 첫 지시를 쓰면 새 창에서 Claude Code가 열려요',
+     'Pick a folder and write the first instruction from menu ⋯ to open Claude Code in a new window'],
+    ['맡아 둔 지시는 앱을 껐다 켜도 원문 그대로 남아요',
+     'Held instructions keep their original text after a restart'],
+  ]),
+  news('1.9.61', '2026-12-25', '끝난 세션에 보낸 지시가 사라지지 않습니다', 'Instructions to Closed Sessions No Longer Vanish', [
+    ['창을 그냥 닫아 끝난 Claude에게 보낸 지시가 "보냈어요"라고 나온 뒤 사라지던 것을 고쳤어요',
+     'Fixed instructions being lost after "sent" when the Claude window had simply been closed'],
+  ]),
+  news('1.9.60', '2026-12-25', '예약 지시', 'Scheduled Instructions', [
+    ['⏰를 누르면 30분·1시간·3시간 뒤, 아침 9시, 또는 고른 시각에 지시를 보내요. 앱을 껐다 켜도 남아요',
+     'Press ⏰ to send in 30 minutes, 1 hour, 3 hours, at 9 AM or at a time you pick. Schedules survive a restart'],
+    ['쉬는 직원에게 누른 🛑가 나중 대화를 막던 것을 고쳤어요',
+     'Fixed 🛑 on a resting employee blocking a later conversation'],
+  ]),
+  news('1.9.59', '2026-12-25', '모든 대화에서 찾기, 일 넘기기', 'Search All Conversations, Hand Over Work', [
+    ['단축키 F로 사무실에 없는 지난 대화까지 지시와 답변에서 찾아요',
+     'Press F to search instructions and answers, including past conversations not in the office'],
+    ['한 직원이 하던 일을 다른 직원에게 넘겨 이어서 시켜요',
+     'Hand one employee\'s work to another to continue'],
+  ]),
+  news('1.9.58', '2026-12-25', '결재함에서 바로 답하기, 자주 쓰는 지시', 'Answer From the Inbox, Saved Instructions', [
+    ['직원을 열지 않고 결재함에서 승인·거절하고 질문에 답하고 다음 일을 시켜요',
+     'Approve, decline, answer and give the next task right from the inbox'],
+    ['⭐에 자주 쓰는 말을 12개까지 저장해 두고 골라서 보내요',
+     'Save up to 12 phrases under ⭐ and send one with a click'],
+  ]),
+  news('1.9.57', '2026-12-25', '대화 용량 계산과 오류 표시를 바로잡았습니다', 'Context Usage and Error Display Fixed', [
+    ['"뇌 용량 포화"가 여유가 있는데도 뜨던 것을 모델에 맞춰 계산해요',
+     '"Brain full" no longer shows too early. It is now based on the model'],
+    ['오류로 멈춘 직원은 빨간색으로 자리에 남고 결재함 맨 위에 나와요',
+     'Employees stopped by an error stay at their desk in red and top the inbox'],
+    ['승인·질문·오류를 10분 넘게 두면 다시 알려 줘요(설정에서 끌 수 있어요)',
+     'Approvals, questions and errors left over 10 minutes remind you again (can be turned off)'],
+  ]),
+  news('1.9.56', '2026-12-25', '결재함, 대화방, 휴게실과 회의실', 'Inbox, Chat, Lounge and Meeting Room', [
+    ['일을 마친 직원은 확인할 때까지 노란색 "결재 대기"가 되고, 결재함에 모여요',
+     'Finished employees turn yellow until you check them, and gather in the inbox'],
+    ['단축키 C로 직원과의 대화를 메신저처럼 보고 지시해요',
+     'Press C to read and instruct an employee like a messenger'],
+    ['쉬는 직원은 휴게실로, 인턴에게 일을 맡긴 직원은 회의실로 걸어가요. 책상 위 막대로 진행도 보여요',
+     'Resting employees walk to the lounge and those with interns to the meeting room. A bar on the desk shows progress'],
+  ]),
+  news('1.9.55', '2026-12-25', '말풍선과 알림이 끊기던 것을 고쳤습니다', 'Missing Bubbles and Alerts Fixed', [
+    ['직원이 둘 이상일 때 말풍선이 한꺼번에 사라지던 것을 고쳤어요',
+     'Bubbles no longer all vanish when there are two or more employees'],
+    ['세션이 많으면 승인 요청과 알림이 안 오던 것을 고쳤어요',
+     'Approvals and alerts arrive again with many sessions open'],
+  ]),
+  news('1.9.54', '2026-12-04', '오피스 모드에서 미니위젯이 잘리던 것을 고쳤습니다', 'Cut-off MiniWidget in Office Mode Fixed', [
+    ['산책 모드를 켠 채 오피스 모드로 바꾸면 산책을 끄고 미니위젯 크기로 되돌려요',
+     'Switching to office mode while walking now turns walking off and restores the widget size'],
+  ]),
+  news('1.9.53', '2026-12-03', '보안 강화', 'Security Hardening', [
+    ['다른 웹 페이지가 앱의 PC 안 연결에 접근하지 못하게 막아요',
+     'Other web pages can no longer reach the app\'s local connection'],
+    ['화면과 휴대폰에 나오는 글에서 비밀 키로 보이는 글자를 가려요',
+     'Text that looks like a secret key is masked on screen and on the phone'],
+  ]),
+  news('1.9.52', '2026-12-01', '화면 글자의 줄바꿈을 정리했습니다', 'Cleaner Line Breaks', [
+    ['낱말 중간에서 줄이 바뀌거나 글자가 잘리던 곳을 고치고 설정 창을 넓혔어요',
+     'Fixed words breaking mid-line and cut-off text, and widened the settings window'],
+  ]),
+  news('1.9.51', '2026-12-01', '겹치던 화면을 고쳤습니다', 'Overlapping Parts Fixed', [
+    ['비즈니스 모드의 머리와 상단 표시, 음악 막대와 직원 상세가 겹치지 않아요',
+     'The business mode header and the music bar no longer cover other parts'],
+  ]),
+  news('1.9.50', '2026-12-01', '비상정지가 Claude를 느리게 하지 않습니다', 'Emergency Stop No Longer Slows Claude', [
+    ['도구를 쓸 때마다 앱에 물어보던 방식을 바꿔 기다림을 없앴어요',
+     'Removed the wait caused by asking the app on every tool use'],
+    ['연결이 빠졌거나 옛것이면 앱을 켤 때 저절로 맞춰요',
+     'Missing or old connections are fixed when the app starts'],
+  ]),
+  news('1.9.49', '2026-11-23', '휴대폰과 설정 창에서 음악이 나옵니다', 'Music Plays on the Phone and in Settings', [
+    ['휴대폰과 PC 설정 창에서 내장 Lo-Fi와 YouTube 음악이 재생되지 않던 것을 고쳤어요',
+     'Fixed built-in Lo-Fi and YouTube music not playing on the phone and in the settings window'],
+  ]),
+  news('1.9.48', '2026-11-20', 'YouTube 코딩 음악 10곡', '10 YouTube Coding Tracks', [
+    ['고를 수 있는 YouTube 음악이 3곡에서 10곡으로 늘었어요',
+     'YouTube choices grew from 3 to 10'],
+  ]),
+  news('1.9.47', '2026-11-19', '사무실 화면의 음악 막대', 'Music Bar in the Office', [
+    ['설정을 열지 않고 화면 오른쪽 아래에서 재생·다음 곡·음소거를 해요. 접거나 설정에서 끌 수 있어요',
+     'Play, skip and mute from the bottom right without opening settings. Fold it or turn it off in settings'],
+  ]),
+  news('1.9.46', '2026-11-19', '외부 AI 직원의 답과 지시가 섞이지 않습니다', 'External AI Replies Kept Apart', [
+    ['한 외부 AI의 답이 다른 직원의 답까지 덮어쓰던 것을 고쳤어요',
+     'One external AI\'s reply no longer overwrites the others'],
+    ['설정 창에서 바꾼 것이 사무실과 위젯에 바로 나타나요',
+     'Changes in the settings window show up in the office and widget right away'],
+  ]),
+  news('1.9.45', '2026-11-18', '외부 AI에게 보낸 지시가 Claude로 가지 않습니다', 'External AI Instructions No Longer Reach Claude', [
+    ['받을 AI가 꺼져 있으면 다른 창에 넣지 않고, 작업창을 찾을 수 없다고 알려 줘요',
+     'If the target AI is not running, nothing is typed elsewhere and you are told its window was not found'],
+  ]),
+  news('1.9.44', '2026-11-17', '사무실이 너무 작게 보이던 것을 고쳤습니다', 'Tiny Office Fixed', [
+    ['보통 창 크기에서 사무실이 알맞은 크기로 보이고, 설정에서 바꾼 크기가 바로 적용돼요',
+     'The office shows at a proper size in normal windows, and size changes apply right away'],
+  ]),
+  news('1.9.43', '2026-11-17', '외부 AI의 작업창으로 바로 갑니다', 'Go to the Right External AI Window', [
+    ['DeepSeek 등 외부 AI 직원에서 작업창으로 이동하면 Claude가 열리던 것을 고쳤어요',
+     'Fixed Claude opening when jumping to the window of DeepSeek and other external AIs'],
+  ]),
+  news('1.9.42', '2026-11-17', '미니위젯 크기를 바꿀 때 흔들리지 않습니다', 'No More Shaking When Resizing the MiniWidget', [
+    ['크기를 바꾸면 창이 떨리고 그림이 지나치게 커지던 것을 고쳤어요',
+     'Fixed the window shaking and the art growing too large when changing size'],
+  ]),
+  news('1.9.41', '2026-11-17', '미니위젯이 빈 화면에서 멈추던 것을 고쳤습니다', 'MiniWidget Stuck on Empty Screen Fixed', [
+    ['직원이 있는데도 "아직 출근한 직원이 없다"고 나오던 것을 고쳤어요',
+     'Fixed the widget saying nobody is at work when somebody was'],
+  ]),
+  news('1.9.40', '2026-11-17', '미니위젯 높이 자동 조절', 'MiniWidget Height Adjusts Itself', [
+    ['질문이나 승인 카드가 나오면 위로 늘어났다가 끝나면 원래 높이로 돌아와요(설정에서 끌 수 있어요)',
+     'It grows upward for question and approval cards, then returns to its height (can be turned off)'],
+  ]),
+  news('1.9.39', '2026-11-17', '터미널에서 답한 질문이 저절로 정리됩니다', 'Questions Answered in the Terminal Clear Themselves', [
+    ['터미널이나 VS Code에서 직접 답하거나 승인하면 위젯과 휴대폰의 카드도 없어져요',
+     'Cards on the widget and phone go away when you answer or approve in the terminal or VS Code'],
+  ]),
+  news('1.9.38', '2026-11-17', '외부 AI 직원의 "파견" 배지', '"Dispatched" Badge for External AI', [
+    ['Claude가 아닌 직원은 책상 오른쪽 아래에 "파견"이라고 나와요',
+     'Employees other than Claude have a badge at the bottom right of the desk'],
+  ]),
+  news('1.9.37', '2026-11-16', 'Antigravity가 하는 일이 바로 보입니다', 'See What Antigravity Is Doing', [
+    ['Google Antigravity의 명령 실행, 코드 작성, 파일 읽기, 웹 검색을 직원의 상태로 보여 줘요',
+     'Google Antigravity\'s commands, coding, file reading and web searches show as employee status'],
+    ['일하는 중에도 자는 것으로 나오던 것을 고쳤어요',
+     'Fixed it showing as asleep while working'],
+  ]),
+  news('1.9.36', '2026-11-16', '휴대폰에서 외부 AI로 보낸 지시가 취소되지 않습니다', 'Phone Instructions to External AI Are Not Cancelled', [
+    ['PC로 돌아와도 기다리던 지시가 없어지지 않아요',
+     'Waiting instructions stay when you return to the PC'],
+  ]),
+  news('1.9.35', '2026-11-16', '미니위젯의 "전환" 버튼이 가려지지 않습니다', 'MiniWidget Switch Button No Longer Covered', [
+    ['배경을 숨기거나 접었을 때 위쪽 도구 막대가 버튼을 덮던 것을 고쳤어요',
+     'Fixed the toolbar covering the button with the background hidden or the widget folded'],
+  ]),
+  news('1.9.34', '2026-11-16', '외부 AI 창에 지시를 더 정확히 넣습니다', 'More Accurate Typing Into External AI Windows', [
+    ['Antigravity와 ChatGPT에서 메뉴나 주소창에 글이 들어가던 것을 막았어요',
+     'Text no longer lands in the menu or address bar in Antigravity and ChatGPT'],
+  ]),
+  news('1.9.33', '2026-11-16', '휴대폰 지시의 진행 상태를 바르게 보여 줍니다', 'Correct Progress for Phone Instructions', [
+    ['PC가 실제로 받기 전에 "전달 완료"로 나오던 것을 고쳤어요',
+     'Fixed "delivered" showing before the PC actually received it'],
+    ['최소화한 외부 AI 창에도 지시가 들어가요',
+     'Instructions reach minimized external AI windows too'],
+  ]),
+  news('1.9.32', '2026-11-16', '휴대폰의 "PC가 받는 중"이 오래 남지 않습니다', '"PC Is Receiving" No Longer Lingers', [
+    ['PC가 지시를 받았는데도 안내가 30초 동안 그대로이던 것을 고쳤어요',
+     'Fixed the message staying for 30 seconds after the PC had received the instruction'],
+  ]),
   {
     id: 'v1.9.31',
     ver: 'v1.9.31',
@@ -10568,7 +10767,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.9.28',
     ver: 'v1.9.28',
-    date: '2026-11-13',
+    date: '2026-11-14',
     title: '세션 문제 해결 가이드 & 전용 Q&A 모달 탑재',
     enTitle: 'Session Troubleshooting Guide & Dedicated Q&A Modal',
     items: [
@@ -10598,7 +10797,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.9.25',
     ver: 'v1.9.25',
-    date: '2026-11-12',
+    date: '2026-11-13',
     title: '일일 활성 사용자(DAU) 익명 집계 & 모바일 하트비트 연동',
     enTitle: 'Anonymous Daily Active Users (DAU) & Mobile Heartbeat',
     items: [
@@ -10613,7 +10812,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.9.24',
     ver: 'v1.9.24',
-    date: '2026-11-11',
+    date: '2026-11-13',
     title: '레트로 CRT 스캔라인 효과 복원 & 모바일 소개 페이지 최적화',
     enTitle: 'Retro CRT Scanline Effect & Mobile Intro Page Optimization',
     items: [
@@ -10628,7 +10827,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.9.21',
     ver: 'v1.9.21',
-    date: '2026-11-09',
+    date: '2026-11-13',
     title: '산책 모드 신규 자율 모션 3종(손흔들기·궁리하기·콧노래) 추가',
     enTitle: 'Walk Mode 3 New Autonomous Motions (Wave, Think, Hum)',
     items: [
@@ -10643,7 +10842,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.9.20',
     ver: 'v1.9.20',
-    date: '2026-11-08',
+    date: '2026-11-13',
     title: '대표 반려묘(Companion Cat) 시스템 도입 & 산책 모드 쓰다듬기',
     enTitle: 'Companion Cat System & Walk Mode Petting Interaction',
     items: [
@@ -10658,7 +10857,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.9.19',
     ver: 'v1.9.19',
-    date: '2026-11-07',
+    date: '2026-11-12',
     title: '오피스 배경 테마 6종 대폭 확장 & 여성 헤어스타일 10종 다양화',
     enTitle: '6 New Office Background Themes & 10 Female Hairstyles',
     items: [
@@ -10673,7 +10872,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.9.17',
     ver: 'v1.9.17',
-    date: '2026-11-05',
+    date: '2026-11-12',
     title: '산책 모드 8대 힐링 인터랙션(커피 한잔·기지개·바닥앉기 등) 탑재',
     enTitle: 'Walk Mode 8 Healing Interactions (Coffee, Stretch, Floor Sit)',
     items: [
@@ -10688,7 +10887,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.9.15',
     ver: 'v1.9.15',
-    date: '2026-11-03',
+    date: '2026-11-12',
     title: '백그라운드 자동 업데이트 파이프라인 도입',
     enTitle: 'Seamless Background Auto-Update Pipeline',
     items: [
@@ -10703,7 +10902,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.9.12',
     ver: 'v1.9.12',
-    date: '2026-10-30',
+    date: '2026-11-12',
     title: 'YouTube 코딩 로파이 연동 & 4대 악기 스택 믹서 BGM 시스템',
     enTitle: 'YouTube Coding Lo-Fi & 4-Instrument Realtime Stack Mixer',
     items: [
@@ -10718,7 +10917,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.9.7',
     ver: 'v1.9.7',
-    date: '2026-10-25',
+    date: '2026-11-12',
     title: '대규모 콘텐츠 확장: 전사 업적 도감 & 오락실 & 연말 결산 Wrapped',
     enTitle: 'Major Content Pack: Achievements, Arcade & Office Wrapped',
     items: [
@@ -10735,7 +10934,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.8.6',
     ver: 'v1.8.6',
-    date: '2026-10-18',
+    date: '2026-11-08',
     title: '3대 화면 모드(오피스·미니위젯·산책) 통합 전환 시스템',
     enTitle: 'Integrated 3 View Modes (Office, MiniWidget, Desktop Walk)',
     items: [
@@ -10748,7 +10947,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.7.1',
     ver: 'v1.7.1',
-    date: '2026-10-10',
+    date: '2026-11-03',
     title: '고양이 3단계 성장 시스템 (아깽이 🍼 ➔ 캣초딩 ⚡ ➔ 성묘 👑)',
     enTitle: 'Cat 3-Stage Growth System (Kitten -> Junior -> Adult)',
     items: [
@@ -10763,7 +10962,7 @@ const UPDATE_NEWS = [
   {
     id: 'v1.6.0',
     ver: 'v1.6.0',
-    date: '2026-10-01',
+    date: '2026-11-02',
     title: '스마트폰 원격 웹 컨트롤러(Remote Web) 실시간 동기화',
     enTitle: 'Smartphone Remote Web Controller Real-time Sync',
     items: [
@@ -10824,7 +11023,6 @@ function renderNewsList() {
   listEl.innerHTML = '';
 
   const readSet = getReadNewsIds();
-  const isEn = (typeof lang !== 'undefined' && lang === 'en');
 
   UPDATE_NEWS.forEach((news) => {
     let isUnread = !readSet.has(news.id);
@@ -10878,8 +11076,7 @@ function renderNewsList() {
     detailsEl.className = 'news-item-details';
     const ul = document.createElement('ul');
     ul.className = 'news-details-list';
-    const items = (isEn && news.enItems) ? news.enItems : news.items;
-    items.forEach(it => {
+    T(news.items, news.enItems).forEach(it => {
       const li = document.createElement('li');
       li.textContent = it;
       ul.appendChild(li);
@@ -10944,6 +11141,8 @@ function initUpdateNews() {
       if (e.target === newsModalEl) closeNewsModal();
     });
   }
+  // 처음 쓰는 사람에게 지난 소식 수십 건을 안 읽었다고 하지 않는다 — 지금 버전의 소식만 새 소식
+  if (store.get('readNewsIds', null) === null) store.set('readNewsIds', UPDATE_NEWS.slice(1).map((n) => n.id));
   updateNewsBadges();
 }
 
@@ -12489,69 +12688,117 @@ function endArcadeGame() {
 }
 
 
-// ── 📊 2026 Claude Office Wrapped (연말 결산) 시스템 (v1.9.4) ──
+// ── 📊 연말 결산 — PC 의 날짜별 장부(year.json)로 만든다. 휴대폰에는 장부를 올리지 않는다 ──
+let yearLog = null;   // { days: [{ date, work, prompts, night, tools, out }], talks: { 2026: n } } — 날짜 순
+
 function openWrappedModal() {
-  const modal = $('wrappedModal');
-  if (!modal) return;
-  modal.hidden = false;
+  $('wrappedModal').hidden = false;
+  if (host && !REMOTE && !DEMO) send({ cmd: 'year' });
+  else if (DEMO) yearLog = demoYear();
   renderWrappedReport();
 }
 
 function closeWrappedModal() {
-  const modal = $('wrappedModal');
-  if (modal) modal.hidden = true;
+  $('wrappedModal').hidden = true;
 }
 
+function onYear(m) {
+  yearLog = { days: m.days || [], talks: m.talks || {}, failed: !m.days };
+  if (!$('wrappedModal').hidden) renderWrappedReport();
+}
+
+/** 한 해의 합계. 1월에는 지난해 기록이 있으면 지난해 것을 보여 준다. */
+function sumYear() {
+  const t = new Date(), all = yearLog.days, has = (y) => all.some((d) => d.date.startsWith(y + '-') && d.prompts);
+  const year = t.getMonth() === 0 && has(t.getFullYear() - 1) ? t.getFullYear() - 1 : t.getFullYear();
+  const days = all.filter((d) => d.date.startsWith(year + '-')), on = days.filter((d) => d.prompts);
+  const sum = (k) => days.reduce((n, d) => n + d[k], 0);
+  let run = 0, streak = 0, prev = 0;
+  for (const d of on) {
+    const n = Math.round(Date.parse(d.date + 'T00:00:00Z') / 864e5);
+    run = n === prev + 1 ? run + 1 : 1;
+    prev = n;
+    streak = Math.max(streak, run);
+  }
+  const months = Array(12).fill(0);
+  for (const d of days) months[Number(d.date.slice(5, 7)) - 1] += d.work;
+  return { year, since: on[0]?.date, days: on.length, streak, months, work: sum('work'), prompts: sum('prompts'), night: sum('night'), tools: sum('tools'), out: sum('out'),
+    talks: yearLog.talks[year] || 0, busy: on.reduce((a, d) => (!a || d.work > a.work ? d : a), null) };
+}
+
+function yearTitle(y, cats) {
+  if (y.prompts >= 30 && y.night / y.prompts >= 0.4) return T('🌙 야행성 사무실 지기', '🌙 Night Owl of the Office');
+  if (y.streak >= 14) return T('🔥 쉬지 않는 개근왕', '🔥 Perfect Attendance');
+  if (cats >= 3) return T('🐱 고양이 집사 겸 사장', '🐱 Boss and Cat Butler');
+  if (y.prompts >= 30 && y.tools / y.prompts >= 25) return T('🛠️ 일 맡기기의 달인', '🛠️ Master Delegator');
+  if (y.prompts >= 500) return T('⚡ 지시의 장인', '⚡ Prompt Artisan');
+  return T('🏢 우리 사무실 사장님', '🏢 Head of the Office');
+}
+
+const fmtMonthDay = (date) => { const [, m, d] = date.split('-').map(Number); return T(`${m}월 ${d}일`, `${m}/${d}`); };
+
+/** 근무 시간은 '일'로 넘기지 않고 시간으로만("33시간"). */
+const fmtWorkHours = (ms) => (ms < 60e3 ? T('0분', '0m') : ms < 3600e3 ? fmtDur(ms) : T(`${Math.round(ms / 3600e3).toLocaleString()}시간`, `${Math.round(ms / 3600e3).toLocaleString()}h`));
+
 function renderWrappedReport() {
-  const grid = $('wrappedGrid');
-  if (!grid) return;
-  grid.replaceChildren();
+  const grid = $('wrappedGrid'), months = $('wrappedMonths'), copy = $('wrappedCopyBtn'), title = $('wrappedDevTitle');
+  const empty = (msg) => { grid.replaceChildren(); months.replaceChildren(); copy.hidden = true; $('wrappedSince').textContent = ''; title.textContent = msg; };
+  $('wrappedTitle').textContent = T('📊 연말 결산', '📊 Year in Review');
+  if (REMOTE) return empty(T('연말 결산은 PC에서 볼 수 있어요', 'Open the year in review on your PC'));
+  if (!yearLog) return empty(T('한 해 기록을 세는 중…', 'Counting your year…'));
+  if (yearLog.failed) return empty(T('기록을 읽지 못했어요. 다시 열어 주세요', "Couldn't read the records. Please open this again"));
+  const y = sumYear();
+  if (!y.days) return empty(T('아직 센 기록이 없어요', 'Nothing counted yet'));
 
-  const sessions = data.sessions || [];
-  let totalWorkMs = 0;
-  let totalPrompts = 0;
-
-  for (const s of sessions) {
-    const st = getSessionStats(s);
-    totalWorkMs += st.workMs;
-    totalPrompts += st.prompts;
-  }
-
-  const workHours = (totalWorkMs / 3600000).toFixed(1);
-  const coinsTotal = getCoins();
-  const achievementsCount = Object.keys(getQuestStore()).length;
-  const catsAdopted = officeCatState.adoptedCats?.length || 0;
-  const streak = store.get('userStreak', { count: 1 }).count || 1;
-
-  let title = '🚀 불굴의 풀스택 아키텍트';
-  if (catsAdopted >= 3) title = '🐾 전설의 다묘 오피스 집사';
-  else if (totalPrompts > 50) title = '⚡ 초고속 AI 페어 프로그래밍 장인';
-  else if (parseFloat(workHours) > 20) title = '🌙 불야성 오피스 나이트가드';
-  $('wrappedDevTitle').textContent = title;
-
-  const statsList = [
-    { val: `${workHours}h`, lbl: T('총 코딩 시간', 'Total Work Time') },
-    { val: `${totalPrompts}회`, lbl: T('AI 에이전트 지시', 'Total Prompts') },
-    { val: `${achievementsCount}개`, lbl: T('달성한 도전과제', 'Achievements') },
-    { val: `${coinsTotal}🪙`, lbl: T('보유 코인 자산', 'Total Coins') },
-    { val: `${catsAdopted}마리`, lbl: T('입양한 고양이', 'Office Cats') },
-    { val: `${streak}일`, lbl: T('연속 출근 기록', 'Day Streak') }
+  const cats = officeCatState.adoptedCats?.length || 0, sessions = data.sessions || [];
+  const done = ALL_ACHIEVEMENTS.filter((a) => isAchieved(a, sessions)).length;
+  const num = (n, ko, en = '') => T(`${n.toLocaleString()}${ko}`, `${n.toLocaleString()}${en}`);
+  const hero = yearTitle(y, cats);
+  $('wrappedTitle').textContent = T(`📊 ${y.year}년 연말 결산`, `📊 ${y.year} in Review`);
+  $('wrappedSince').textContent = T(`${fmtMonthDay(y.since)}부터 이 PC에 남은 기록으로 셌어요`, `Counted from records on this PC since ${fmtMonthDay(y.since)}`);
+  title.textContent = hero;
+  const stats = [
+    [fmtWorkHours(y.work), T('직원들이 일한 시간', 'Time worked by employees')],
+    [num(y.prompts, '번'), T('내린 지시', 'Instructions')],
+    [num(y.talks, '개'), T('함께한 대화', 'Conversations')],
+    [num(y.days, '일'), T('일한 날', 'Days worked')],
+    [num(y.streak, '일', y.streak === 1 ? ' day' : ' days'), T('가장 길게 이어 일한 날', 'Longest streak')],
+    [fmtMonthDay(y.busy.date), T('가장 바빴던 날', 'Busiest day'), fmtWorkHours(y.busy.work)],
+    [num(y.tools, '번'), T('도구를 쓴 횟수', 'Tool uses')],
+    [fmtTok(y.out), T('Claude가 쓴 토큰', 'Tokens written by Claude')],
+    [num(done, '개'), T('달성한 도전 과제', 'Achievements')],
   ];
-
-  for (const stat of statsList) {
+  grid.replaceChildren(...stats.map(([val, lbl, more]) => {
     const card = elem('div', 'wrapped-stat-card');
-    const val = elem('div', 'wrapped-stat-val', stat.val);
-    const lbl = elem('div', 'wrapped-stat-lbl', stat.lbl);
-    card.append(val, lbl);
-    grid.append(card);
-  }
+    card.append(elem('div', 'wrapped-stat-val', val), elem('div', 'wrapped-stat-lbl', lbl), elem('div', 'wrapped-stat-sub', more || ''));
+    return card;
+  }));
 
-  $('wrappedCopyBtn').onclick = () => {
-    const text = `📊 [2026 Claude Office Wrapped]\n👑 칭호: ${title}\n⏱️ 총 코딩 시간: ${workHours}시간\n💬 AI 지시: ${totalPrompts}회\n🏆 업적: ${achievementsCount}개 달성\n🐱 반려묘: ${catsAdopted}마리\n🔥 연속 출근: ${streak}일\nhttps://github.com/jibong614/claude-pixel-office`;
-    navigator.clipboard.writeText(text).then(() => {
-      showToast(T('📋 클립보드에 결과가 복사되었습니다!', '📋 Copied to clipboard!'), '📋');
-    });
+  const top = Math.max(...y.months);
+  months.setAttribute('aria-label', T('달마다 일한 시간', 'Time worked by month'));
+  months.replaceChildren(...y.months.map((ms, i) => {
+    const col = elem('div', 'wr-month' + (ms && ms === top ? ' top' : '')), bar = elem('i');
+    bar.style.height = (ms ? Math.max(4, Math.round(80 * ms / top)) : 2) + 'px';
+    col.title = `${T(`${i + 1}월`, `Month ${i + 1}`)} · ${ms ? fmtWorkHours(ms) : T('기록 없음', 'no records')}`;
+    col.append(bar, elem('span', '', T(`${i + 1}월`, String(i + 1))));
+    return col;
+  }));
+  copy.hidden = false;
+  copy.onclick = () => {
+    const text = [`${$('wrappedTitle').textContent} — ${hero}`, ...stats.map(([val, lbl, more]) => `- ${lbl}: ${val}${more ? ` (${more})` : ''}`), 'https://github.com/jibong614/claude-pixel-office'].join('\n');
+    navigator.clipboard?.writeText(text).then(() => showToast(T('📋 연말 결산을 복사했어요', '📋 Year in review copied'), '📋')).catch(() => {});
   };
+}
+
+/** 견본: 9월부터 오늘까지 평일 위주로 일한 해. */
+function demoYear() {
+  const days = [], y = new Date().getFullYear(), end = Date.now();
+  for (let t = Date.UTC(y, new Date().getMonth() >= 9 ? 8 : 0, 1), i = 0; t <= end; t += 864e5, i++) {
+    const wd = new Date(t).getUTCDay(), k = (i * 37) % 11;
+    if (wd === 0 || (wd === 6 && k > 3)) continue;
+    days.push({ date: new Date(t).toISOString().slice(0, 10), work: (2 + k) * 36e5, prompts: 8 + k * 3, night: k > 7 ? 5 : 1, tools: 120 + k * 40, out: 90000 + k * 21000 });
+  }
+  return { days, talks: { [y]: 64 } };
 }
 
 function openShopModal() {
@@ -18475,6 +18722,7 @@ if (REMOTE) {
     else if (m?.type === 'new-chat') onNewChat(m);
     else if (m?.type === 'found') onFound(m);
     else if (m?.type === 'night') onNight(m);
+    else if (m?.type === 'year') onYear(m);
     else if (m?.type === 'around') onAround(m);
     else if (m?.type === 'reset') resetScreenSettings();
     else if (m?.type === 'visible') windowHidden = !m.value;

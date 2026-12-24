@@ -113,6 +113,27 @@ internal sealed class TranscriptState
 
     /// <summary>오늘의 근무 일지(일한 시간·지시·도구·토큰).</summary>
     public readonly DayStats Today = new();
+
+    /// <summary>
+    /// 갈라져 나온 대화(resume·fork)의 파일이 베껴 갖고 있는 앞 대화의 몫 — 원래 대화의 ID 별로.
+    /// 원래 대화가 사무실에 있으면 그쪽에서 이미 세므로 더하지 않는다(<see cref="SnapshotBuilder"/>).
+    /// </summary>
+    public Dictionary<string, DayStats>? Copied;
+
+    /// <summary>user·assistant 줄 하나를 근무 일지에 센다. 베낀 줄은 원래 대화의 sessionId 를 그대로 갖고 있다.</summary>
+    public void Count(System.Text.Json.JsonElement r, string type, DateTime ts)
+    {
+        // 인턴 기록의 sessionId 는 소속 세션의 것이라 견주지 않는다
+        if (ParentId != null || ToolCatalog.Str(r, "sessionId") is not { Length: > 0 } sid || sid.Equals(Id, StringComparison.OrdinalIgnoreCase))
+        {
+            Today.Add(r, type, ts);
+            return;
+        }
+        Copied ??= new(StringComparer.OrdinalIgnoreCase);
+        if (!Copied.TryGetValue(sid, out var stats)) Copied[sid] = stats = new DayStats();
+        stats.Add(r, type, ts);
+        if (stats.LastContextTokens > 0) Today.LastContextTokens = stats.LastContextTokens;   // 이어받은 대화의 문맥 크기는 그대로 이어진다
+    }
     public DateTime EndedUtc;     // SessionEnd 를 받은 시각. 그 뒤로 대화가 이어지면(resume) 무시된다
 
     /// <summary>마지막으로 일한 시각. 대화 기록의 timestamp 기준(파일 수정 시각은 메타데이터 줄 때문에 부정확).</summary>

@@ -74,8 +74,8 @@ internal static partial class TranscriptParser
             case "ai-title": s.AiTitle = Str(r, "aiTitle") ?? s.AiTitle; return;
             case "agent-name": s.AgentName = Str(r, "agentName") ?? s.AgentName; return;
             case "last-prompt": if (!s.LastPromptFromPhone) s.LastPrompt = CleanPrompt(Str(r, "lastPrompt")) ?? s.LastPrompt; return;
-            case "user": Common(s, r, ts); s.Today.Add(r, type, ts); OnUser(s, r, ts); return;
-            case "assistant": Common(s, r, ts); s.Today.Add(r, type, ts); OnAssistant(s, r, ts); return;
+            case "user": Common(s, r, ts); s.Count(r, type, ts); OnUser(s, r, ts); return;
+            case "assistant": Common(s, r, ts); s.Count(r, type, ts); OnAssistant(s, r, ts); return;
             case "system": OnSystem(s, r, ts); return;
         }
     }

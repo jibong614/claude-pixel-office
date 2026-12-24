@@ -34,6 +34,12 @@ internal sealed class DayStats
     /// <summary>가장 최근 assistant 메시지의 총 입력 문맥 토큰(input + cache_read + cache_creation).</summary>
     public long LastContextTokens;
 
+    /// <summary>새 날의 칸. 앞날의 마지막 시각을 이어받아 자정을 걸쳐 한 일도 센다(새 날의 몫으로).</summary>
+    private Bucket NewDay(DateTime day) => new() { LastUtc = _days.LastOrDefault(d => d.Key < day).Value?.LastUtc ?? default };
+
+    /// <summary>마지막으로 센 줄의 시각.</summary>
+    public DateTime LastUtc => _days.Count == 0 ? default : _days.Values.Max(b => b.LastUtc);
+
     public Bucket? GetDay(DateTime localDate) => _days.GetValueOrDefault(localDate.Date);
 
     public IEnumerable<Bucket> GetRange(DateTime fromLocalDate, DateTime toLocalDate)
@@ -60,7 +66,7 @@ internal sealed class DayStats
         if (_latestDay != default && day < _latestDay.AddDays(-KeepDays)) return;
 
         if (!_days.TryGetValue(day, out var b))
-            _days[day] = b = new Bucket();
+            _days[day] = b = NewDay(day);
 
         bool prompt = type == "user" && IsPrompt(r);
         if (prompt) b.Prompts++;
@@ -97,7 +103,7 @@ internal sealed class DayStats
         if (_latestDay != default && day < _latestDay.AddDays(-KeepDays)) return;
 
         if (!_days.TryGetValue(day, out var b))
-            _days[day] = b = new Bucket();
+            _days[day] = b = NewDay(day);
 
         bool prompt = type == "USER_INPUT";
         if (prompt) b.Prompts++;
@@ -182,7 +188,7 @@ internal sealed class DayStats
                         using var doc = JsonDocument.Parse(line);
                         var r = doc.RootElement;
                         if (r.ValueKind != JsonValueKind.Object || Str(r, "type") is not ("user" or "assistant") || TranscriptParser.Time(r) is not { } ts) continue;
-                        s.Today.Add(r, Str(r, "type")!, ts);
+                        s.Count(r, Str(r, "type")!, ts);
                     }
                     catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
                 }

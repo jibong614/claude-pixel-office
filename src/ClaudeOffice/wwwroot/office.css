@@ -5648,10 +5648,11 @@ body.settings-window .scanline-overlay {
   transform: translateY(-2px);
 }
 
-/* 📊 2026 연말 결산 Wrapped 모달 */
+/* 📊 연말 결산 모달 */
 .wrapped-box {
   width: min(680px, calc(100vw - 32px));
-  height: min(650px, calc(100vh - 40px));
+  height: auto;
+  max-height: min(720px, calc(100vh - 40px));
   border-color: rgba(168, 85, 247, 0.45);
   box-shadow: var(--pop);
 }
@@ -5679,29 +5680,19 @@ body.settings-window .scanline-overlay {
   position: relative;
   box-shadow: none;
 }
-.wrapped-card-badge {
-  display: inline-block;
-  padding: 4px 14px;
-  background: rgba(168, 85, 247, 0.2);
-  border: 1px solid rgba(168, 85, 247, 0.4);
-  color: #e9d5ff;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 1.5px;
-}
 .wrapped-hero-title {
   font-size: 22px;
   font-weight: 800;
-  margin: 14px 0 22px;
+  margin: 0 0 18px;
   color: #f5f3ff;
-  text-shadow: 0 0 14px rgba(168, 85, 247, 0.6);
 }
 .wrapped-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  grid-template-columns: repeat(3, 1fr);
   gap: 12px;
   margin-bottom: 24px;
 }
+@media (max-width: 480px) { .wrapped-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; } .wrapped-body { padding: 12px; } .wrapped-card { padding: 18px 12px; } .wr-month { font-size: 9px; } }
 .wrapped-stat-card {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -5717,6 +5708,13 @@ body.settings-window .scanline-overlay {
   color: #38bdf8;
   font-family: monospace;
 }
+.wrapped-stat-sub { font-size: 11px; color: var(--dim); }
+.wrapped-stat-sub:empty, .wr-months:empty { display: none; }
+.wr-months { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; height: 110px; margin-bottom: 20px; }
+.wr-month { display: flex; flex-direction: column; justify-content: flex-end; font-size: 11px; color: var(--dim); }
+.wr-month i { display: block; background: #7c5ce0; }
+.wr-month.top i { background: #ffd84d; }
+.wr-month span { margin-top: 4px; }
 .wrapped-stat-lbl {
   font-size: 11px;
   color: var(--dim);

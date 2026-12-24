@@ -285,6 +285,7 @@ public partial class MainWindow : Window
         _cloud.SetLanguage(L.Code);   // 휴대폰도 PC와 같은 언어로
         _cloud.Start();
         _watcher.Start();
+        StartYearLedger();
         EnsureConfiguredAiPlatformsClockedIn();
 
         _updates.Checked += () => Dispatcher.InvokeAsync(OnUpdateChecked);
@@ -1196,6 +1197,30 @@ public partial class MainWindow : Window
         PostChat(new { type = "night", from, items = log?.Items, cut = log?.Cut ?? false });
     }
 
+    private readonly YearLedger _year = new(Path.Combine(App.DataDir, "year.json"));
+    private System.Windows.Threading.DispatcherTimer? _yearTimer;
+
+    /// <summary>연말 결산 장부를 새로 고친다. show 면 결과를 본창에 보낸다.</summary>
+    private async Task UpdateYearAsync(bool show)
+    {
+        YearSum? sum = null;
+        try { sum = await Task.Run(() => _year.Update(_watcher.Root)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        if (show) PostChat(new { type = "year", days = sum?.Days, talks = sum?.Talks });
+    }
+
+    /// <summary>창을 열지 않아도 하루 몇 번 적는다 — Claude Code 가 지우기 전에. 켠 직후는 바쁘니 3분 뒤부터.</summary>
+    private void StartYearLedger()
+    {
+        _yearTimer = new() { Interval = TimeSpan.FromMinutes(3) };
+        _yearTimer.Tick += (_, _) =>
+        {
+            _yearTimer.Interval = TimeSpan.FromHours(6);
+            _ = UpdateYearAsync(show: false);
+        };
+        _yearTimer.Start();
+    }
+
     private CancellationTokenSource? _finding;
 
     /// <summary>모든 대화에서 찾기: 새로 찾으면 앞의 것은 그만둔다. 결과는 본창에만 보낸다.</summary>
@@ -1682,6 +1707,9 @@ public partial class MainWindow : Window
                     if (!App.DemoMode && root.TryGetProperty("from", out var nFrom) && nFrom.TryGetInt64(out var nightFrom)
                         && root.TryGetProperty("to", out var nTo) && nTo.TryGetInt64(out var nightTo))
                         _ = SendNightAsync(nightFrom, nightTo);
+                    break;
+                case "year":   // 연말 결산
+                    if (!App.DemoMode) _ = UpdateYearAsync(show: true);
                     break;
                 case "find":   // 모든 대화에서 찾기
                     if (!App.DemoMode && root.TryGetProperty("q", out var fq) && fq.GetString() is { Length: > 0 and <= 200 } findText

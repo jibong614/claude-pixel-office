@@ -39,7 +39,7 @@ internal static class ChatSearch
         return found.OrderByDescending(f => f.Last).Take(MaxFiles).ToList();
     }
 
-    private static IEnumerable<FileInfo> TopFiles(DirectoryInfo dir)
+    internal static IEnumerable<FileInfo> TopFiles(DirectoryInfo dir)
     {
         try { return dir.GetFiles("*.jsonl"); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
@@ -116,15 +116,15 @@ internal static class ChatSearch
         return ToolCatalog.Str(doc.RootElement, "cwd");
     }
 
-    private delegate void LineReader(ReadOnlySpan<byte> line, long pos);
+    internal delegate void LineReader(ReadOnlySpan<byte> line, long pos);
 
     /// <summary>파일을 앞에서부터 한 줄씩(줄이 시작하는 자리와 함께). 터무니없이 긴 줄은 건너뛴다.</summary>
-    private static void ReadLines(string path, LineReader onLine, CancellationToken ct)
+    internal static void ReadLines(string path, LineReader onLine, CancellationToken ct, long from = 0)
     {
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan);
         var buf = new byte[1 << 20];
         int have = 0;
-        long pos = 0;       // buf[0] 의 파일 속 자리
+        long pos = fs.Seek(from, SeekOrigin.Begin);   // buf[0] 의 파일 속 자리
         bool skip = false;  // 너무 긴 줄의 나머지
         while (true)
         {

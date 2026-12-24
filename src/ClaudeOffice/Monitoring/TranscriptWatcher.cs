@@ -476,8 +476,8 @@ public sealed class TranscriptWatcher : IDisposable
             skipFirstLine = true;
         }
 
-        // 처음 읽을 때 앞부분을 건너뛰면 그 안의 오늘 줄은 근무 일지(토큰 등)에만 따로 센다
-        if (!s.Initialized && start > 0 && File.GetLastWriteTime(s.FilePath).Date == DateTime.Now.Date)
+        // 처음 읽을 때 앞부분을 건너뛰면 그 안의 최근 일주일 줄은 근무 일지(토큰 등)에만 따로 센다
+        if (!s.Initialized && start > 0 && File.GetLastWriteTime(s.FilePath).Date >= DateTime.Now.Date.AddDays(-7))
         {
             try { DayStats.ScanPrefix(s, start); }
             catch (IOException) { }

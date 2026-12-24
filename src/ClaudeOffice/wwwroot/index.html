@@ -65,7 +65,7 @@
           <button id="btnAchieve" class="more-item" type="button"><span class="m-icon"><span class="px-icon px-trophy"></span></span> <span class="m-txt" data-en="Achievements (A)">업적 도감 (A)</span></button>
           <button id="btnNightShift" class="more-item" type="button"><span class="m-icon"><span class="px-icon px-moon"></span></span> <span class="m-txt" data-en="Night Shift (N)">야간 당직 모드 (N)</span></button>
           <button id="btnShopQuick" class="more-item" type="button"><span class="m-icon"><span class="px-icon px-coin"></span></span> <span class="m-txt" data-en="Furniture &amp; Cat Shop (S)">가구 &amp; 고양이 상점 (S)</span></button>
-          <button id="btnWrapped" class="more-item" type="button"><span class="m-icon">📊</span> <span class="m-txt" data-en="2026 Office Wrapped">연말 결산 Wrapped</span></button>
+          <button id="btnWrapped" class="more-item" type="button"><span class="m-icon">📊</span> <span class="m-txt" data-en="Year in Review">연말 결산</span></button>
           <div class="more-divider"></div>
           <div class="more-sec-lbl" data-en="Info &amp; Links">🌐 안내 &amp; 바로가기</div>
           <button id="btnNews" class="more-item" type="button"><span class="m-icon">📢</span> <span class="m-txt" data-en="Update News">업데이트 뉴스</span><span id="btnNewsMenuBadge" class="news-menu-badge" hidden>N</span></button>
@@ -881,23 +881,23 @@
     </div>
   </div>
 
-  <!-- 📊 2026 Claude Office Wrapped (연말 결산) 모달 -->
+  <!-- 📊 연말 결산 모달 -->
   <div id="wrappedModal" class="modal" hidden>
     <div class="mbox wrapped-box" role="dialog" aria-modal="true" aria-labelledby="wrappedTitle">
       <div class="mhead wrapped-head">
         <div class="wrapped-head-info">
-          <h2 id="wrappedTitle">📊 <span data-en="2026 Claude Office Wrapped">2026 Claude Office Wrapped</span></h2>
-          <span class="wrapped-summary" data-en="Your Year in Review &amp; Coding Milestones">올 한 해 나와 Claude 에이전트들이 함께 이룬 빛나는 기록</span>
+          <h2 id="wrappedTitle">📊 연말 결산</h2>
+          <span id="wrappedSince" class="wrapped-summary"></span>
         </div>
         <button id="wrappedClose" class="close" title="닫기" data-en-title="Close">✕</button>
       </div>
       <div class="wrapped-body" id="wrappedBody">
         <div class="wrapped-card" id="wrappedCard">
-          <div class="wrapped-card-badge">✨ 2026 ANNUAL REPORT</div>
-          <h3 class="wrapped-hero-title" id="wrappedDevTitle">🚀 불굴의 풀스택 아키텍트</h3>
+          <h3 class="wrapped-hero-title" id="wrappedDevTitle"></h3>
           <div class="wrapped-grid" id="wrappedGrid"></div>
+          <div id="wrappedMonths" class="wr-months" role="img"></div>
           <div class="wrapped-footer">
-            <button id="wrappedCopyBtn" class="wrapped-action-btn" type="button">📋 결과 복사하기</button>
+            <button id="wrappedCopyBtn" class="wrapped-action-btn" type="button" data-en="📋 Copy">📋 결과 복사하기</button>
           </div>
         </div>
       </div>
@@ -921,7 +921,7 @@
       </div>
       <div class="news-board-wrap">
         <div class="news-board-head">
-          <div class="nb-col nb-badge-col" data-en="Status">상태</div>
+          <div class="nb-col nb-badge-col" data-en="New">상태</div>
           <div class="nb-col nb-ver-col" data-en="Version">버전</div>
           <div class="nb-col nb-title-col" data-en="Title &amp; Key Updates">제목 &amp; 주요 업데이트</div>
           <div class="nb-col nb-date-col" data-en="Date">날짜</div>
@@ -994,6 +994,6 @@
 
   <!-- QR 코드(휴대폰 보기 설정용) — qrcode-generator 1.4.4, MIT, Kazuhiko Arase -->
   <script src="vendor/qrcode.js"></script>
-  <script src="office.js?v=1.9.67"></script>
+  <script src="office.js?v=1.9.70"></script>
 </body>
 </html>
