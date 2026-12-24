@@ -3,6 +3,7 @@ using Xunit;
 
 namespace ClaudeOffice.Tests;
 
+[Collection("RemoteHub")]   // RemoteHub.InstalledForTest 를 같이 쓰는 시험끼리는 차례로
 public class ApprovalProbeTests
 {
     [Fact]

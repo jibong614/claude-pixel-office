@@ -28,6 +28,7 @@ internal sealed class RemoteHub
     /// <summary>Claude 에게 건네는 지시 맨 앞 표시. 기록 파일에서 휴대폰·미니펫 지시를 알아보는 데도 쓴다(TranscriptParser).</summary>
     public const string TagKo = "[Claude Office 원격]", TagEn = "[Claude Office remote]";
 
+    public const int MaxHandOff = 6000;   // 일 넘기기(PC 에서만)
     public const int MaxText = 1000;   // 지시·거절 이유 글자 수(데이터베이스 규칙의 암호문 크기 안)
     private const int MaxReply = 3000;
     private const long LogMaxBytes = 1024 * 1024;
@@ -38,6 +39,7 @@ internal sealed class RemoteHub
     private readonly object _lock = new();
     private readonly object _logLock = new();
     private readonly string? _logPath;
+    private readonly string? _heldPath;
     private readonly Dictionary<string, Listener> _listeners = new(StringComparer.Ordinal);    // 세션 → 기다리는 listen 훅
     private readonly Dictionary<string, Approval> _approvals = new(StringComparer.Ordinal);    // 요청 번호 → 답을 기다리는 승인
     private readonly Dictionary<string, List<QueuedMsg>> _queued = new(StringComparer.Ordinal); // 세션 → 아직 못 건넨 지시(세션이 다시 붙으면 바로)
@@ -55,7 +57,9 @@ internal sealed class RemoteHub
     public RemoteHub(string? logPath)
     {
         _logPath = logPath;
+        _heldPath = logPath is null ? null : Path.Combine(Path.GetDirectoryName(logPath)!, "held.json");
         RestoreRecentPcQueues();
+        RestoreHeld();
     }
 
     /// <summary>원격 상태가 바뀔 때마다(아무 스레드에서나).</summary>
@@ -75,20 +79,21 @@ internal sealed class RemoteHub
 
     public bool Away { get { lock (_lock) return _away; } }
 
-    private sealed record Listener(string Sid, TaskCompletionSource<string?> Tcs, DateTime SinceUtc);
+    /// <param name="Alive">이 훅을 띄운 Claude 가 살아 있는지(모르면 null = 살아 있다고 본다)</param>
+    private sealed record Listener(string Sid, TaskCompletionSource<string?> Tcs, DateTime SinceUtc, Func<bool>? Alive);
 
     private sealed record Approval(string Id, string Sid, string Kind, string Text, string? Detail, string[]? Options, string? Diff, DateTime SinceUtc, TaskCompletionSource<string?> Tcs);
 
-    private sealed record QueuedMsg(string Text, bool FromPc);
+    private sealed record QueuedMsg(string Text, bool FromPc) { public DateTime Utc { get; init; } = DateTime.UtcNow; }
 
     private sealed record Said(string Text, DateTime Utc, string State);   // State: queued | delivered | dropped
 
     // ───────────────────────── 훅 쪽 ─────────────────────────
 
     /// <summary>훅 수신기가 /remote/&lt;kind&gt; 요청을 넘긴다. 돌려준 바이트가 응답 본문(빈 것이면 "할 일 없음"). gone: 훅 쪽 연결이 끊김.</summary>
-    public Task<byte[]> HandleAsync(string kind, byte[] body, CancellationToken gone) => kind switch
+    public Task<byte[]> HandleAsync(string kind, byte[] body, CancellationToken gone, Func<bool>? alive = null) => kind switch
     {
-        "listen" => ListenAsync(body, gone),
+        "listen" => ListenAsync(body, alive, gone),
         "approve" => ApproveAsync(body, gone),
         "pretool" => PreToolAsync(body),
         _ => Task.FromResult(Array.Empty<byte>()),
@@ -135,6 +140,52 @@ internal sealed class RemoteHub
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
+    // 쓰이지 않은 중단 표시를 언제까지 둘지. 일하던 직원은 길게 생각하다 도구를 쓸 수 있어 넉넉히 둔다.
+    internal static readonly TimeSpan StopKeep = TimeSpan.FromMinutes(10), StopKeepIdle = TimeSpan.FromSeconds(30);
+    private readonly Dictionary<string, DateTime> _stopUntil = [];
+
+    /// <summary>때가 지난 중단 표시를 지운다(앱의 15초 시계가 부른다).</summary>
+    public void SweepStopFlags(DateTime nowUtc)
+    {
+        List<string> old;
+        lock (_lock)
+        {
+            old = _stopUntil.Where(kv => kv.Value <= nowUtc).Select(kv => kv.Key).ToList();
+            foreach (var sid in old) _stopUntil.Remove(sid);
+        }
+        foreach (var sid in old) ClearStopFlag(sid);
+    }
+
+    /// <summary>이 세션이 지금 지시를 바로 받을 수 있는지(대기 훅이 붙어 있고 그 Claude 가 살아 있음).</summary>
+    public bool IsListening(string sid) { lock (_lock) { DropIfDead(sid); return _listeners.ContainsKey(sid); } }
+
+    private readonly HashSet<string> _closed = new(StringComparer.Ordinal);   // Claude 가 알리지 않고 끝난 세션(다시 열어 훅이 붙으면 뺀다)
+
+    /// <summary>Claude 가 끝난 것을 확인한 세션인지(SessionEnd 를 보내지 못하고 강제로 끝난 것).</summary>
+    public bool IsClosed(string sid) { lock (_lock) return _closed.Contains(sid); }
+
+    /// <summary>
+    /// 대기 훅만 남고 Claude 는 끝났으면 연결에서 뺀다 — 거기 건네면 아무도 못 받는다. _lock 안에서 부른다.
+    /// 훅에는 답하지 않고 붙잡아 둔다: 빈 답이면 3초마다 다시 붙고, 글을 주면 혹시 잘못 봤을 때 Claude 가 깨어난다.
+    /// </summary>
+    private bool DropIfDead(string sid)
+    {
+        if (!_listeners.TryGetValue(sid, out var l) || l.Alive is null || l.Alive()) return false;
+        _listeners.Remove(sid);
+        _closed.Add(sid);
+        Log("listen-dead", sid, "-");
+        return true;
+    }
+
+    /// <summary>끝난 Claude 의 대기 훅을 연결에서 뺀다(앱의 15초 시계가 부른다).</summary>
+    public void SweepListeners()
+    {
+        bool changed = false;
+        lock (_lock)
+            foreach (var sid in _listeners.Keys.ToList()) changed |= DropIfDead(sid);
+        if (changed) Notify();
+    }
+
     private static void ClearStopFlag(string sid)
     {
         if (HookSetup.StopFlagPath(sid) is not { } path) return;
@@ -153,9 +204,20 @@ internal sealed class RemoteHub
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private async Task<byte[]> ListenAsync(byte[] body, CancellationToken gone)
+    private async Task<byte[]> ListenAsync(byte[] body, Func<bool>? alive, CancellationToken gone)
     {
         if (!Installed || ParseHook(body) is not { } h) return [];
+        if (alive != null && !alive())
+        {
+            // 이 프로그램을 껐다 켠 뒤 다시 붙은, 이미 끝난 Claude 의 훅 — 맡아 둔 지시를 가져가지 않게 붙잡아만 둔다(DropIfDead 와 같은 이유)
+            lock (_lock)
+            {
+                if (!_listeners.ContainsKey(h.Sid)) _closed.Add(h.Sid);
+                Log("listen-dead", h.Sid, "-");
+            }
+            try { await Task.Delay(Timeout.Infinite, gone); } catch (OperationCanceledException) { }
+            return [];
+        }
         Listener me;
         string? now = null;
         List<Approval> toClear = [];
@@ -180,7 +242,8 @@ internal sealed class RemoteHub
                 Log("deliver", h.Sid, now);
             }
 
-            me = new Listener(h.Sid, new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously), DateTime.UtcNow);
+            me = new Listener(h.Sid, new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously), DateTime.UtcNow, alive);
+            _closed.Remove(h.Sid);
             if (_listeners.Remove(h.Sid, out var old)) old.Tcs.TrySetResult(null);   // 같은 세션의 옛 훅은 놓아준다
             if (now is null) _listeners[h.Sid] = me;
         }
@@ -422,9 +485,11 @@ internal sealed class RemoteHub
     }
 
     /// <summary>세션에 긴급 중단이 요청됨(휴대폰 🛑 또는 PC 🛑). 대기열을 비우고, 승인 대기 중이면 거절하며, 다음 도구 실행을 막는 표시 파일을 남긴다.</summary>
-    public void RequestStop(string sid)
+    /// <param name="idle">쉬는 직원에게 누름 — 막을 도구가 없으니 표시를 짧게만 둔다(다음 대화의 첫 도구를 막지 않게).</param>
+    public void RequestStop(string sid, bool idle = false)
     {
         if (string.IsNullOrEmpty(sid)) return;
+        lock (_lock) _stopUntil[sid] = DateTime.UtcNow + (idle ? StopKeepIdle : StopKeep);
         SetStopFlag(sid, L.T("🛑 사용자가 모바일/미니위젯에서 긴급 작업 중단을 요청했습니다. 작업을 즉시 중단하고 대기하세요.",
                              "🛑 The user requested an emergency stop from mobile/MiniWidget. Halt the task immediately and wait."));
         bool changed = false;
@@ -459,6 +524,7 @@ internal sealed class RemoteHub
         if (text.Length > max) text = text[..max];
         lock (_lock)
         {
+            DropIfDead(sid);
             if (_listeners.Remove(sid, out var l))
             {
                 l.Tcs.TrySetResult(Instruction(text));
@@ -571,6 +637,8 @@ internal sealed class RemoteHub
         lock (_lock)
         {
             bool isExternal = sid.StartsWith("mcp_", StringComparison.OrdinalIgnoreCase);
+
+            DropIfDead(sid);
 
             // 자리 비움이 아니어도 PC 를 아무도 안 쓰고 있거나 외부 AI 세션이면 보내는 순간 켠다
             if (!_away && _pcIdle) TurnAwayOn("phone-say");
@@ -730,6 +798,7 @@ internal sealed class RemoteHub
         lock (_lock)
         {
             if (_listeners.Remove(sid, out var l)) l.Tcs.TrySetResult(null);
+            _closed.Remove(sid);
             _queued.Remove(sid);
             _said.Remove(sid);
             _replies.Remove(sid);
@@ -759,7 +828,7 @@ internal sealed class RemoteHub
                     {
                         listen = _listeners.ContainsKey(sid),
                         asks,
-                        said = _said.TryGetValue(sid, out var said) ? new { text = said.Text, t = SnapshotBuilder.Ms(said.Utc), state = said.State } : null,
+                        said = _said.TryGetValue(sid, out var said) ? new { text = ToolCatalog.ClipMultiline(said.Text, MaxText), t = SnapshotBuilder.Ms(said.Utc), state = said.State } : null,
                         reply = _replies.TryGetValue(sid, out var r) ? new { text = r.Text, t = SnapshotBuilder.Ms(r.Utc) } : null,
                     };
                 }
@@ -953,7 +1022,61 @@ internal sealed class RemoteHub
         return sb.ToString().TrimEnd();
     }
 
-    private void Notify() => Changed?.Invoke();
+    private void Notify()
+    {
+        SaveHeld();
+        Changed?.Invoke();
+    }
+
+    // ───────────────────────── 맡아 둔 지시 보관(held.json) ─────────────────────────
+
+    private sealed record Held(string Sid, string Text, DateTime Utc);
+
+    internal static readonly TimeSpan HeldMaxAge = TimeSpan.FromHours(24);   // 이보다 오래 묵은 지시는 앱을 다시 켤 때 버린다(잊은 지시가 뒤늦게 실행되지 않게)
+    private readonly object _heldLock = new();
+    private string? _heldSaved;   // 파일에 마지막으로 쓴 것(null = 아직 안 씀 — 켠 뒤 처음 바뀔 때 반드시 쓴다)
+
+    /// <summary>PC 에서 보내 아직 못 건넨 지시를 원문 그대로 남긴다 — 앱을 껐다 켜도 이어서 맡아 두게. 바뀌었을 때만 쓴다.</summary>
+    private void SaveHeld()
+    {
+        if (_heldPath is null) return;
+        lock (_heldLock)
+        {
+            string json;
+            // 휴대폰에서 보낸 것은 자리 비움과 함께 취소되는 것이라 남기지 않고, 외부 AI(mcp_)는 다시 켜면 세션 자체가 없다
+            lock (_lock)
+                json = JsonSerializer.Serialize(_queued.Where(kv => !kv.Key.StartsWith("mcp_", StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(kv => kv.Value.Where(x => x.FromPc).Select(x => new Held(kv.Key, x.Text, x.Utc))), JsonOptions);
+            if (json == _heldSaved) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_heldPath)!);
+                File.WriteAllText(_heldPath + ".tmp", json, new UTF8Encoding(false));
+                File.Move(_heldPath + ".tmp", _heldPath, overwrite: true);
+                _heldSaved = json;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>held.json 이 있으면 그것이 맞다 — 기록(remote.log)에서 되살린 것은 줄바꿈과 가린 글자가 원문과 다르다.</summary>
+    private void RestoreHeld()
+    {
+        if (_heldPath is null || !File.Exists(_heldPath)) return;
+        try
+        {
+            var saved = JsonSerializer.Deserialize<List<Held?>>(File.ReadAllText(_heldPath, Encoding.UTF8), JsonOptions) ?? [];
+            _queued.Clear();
+            foreach (var sid in _said.Where(kv => kv.Value.State == "queued").Select(kv => kv.Key).ToList()) _said.Remove(sid);
+            foreach (var g in saved.OfType<Held>().Where(x => !string.IsNullOrEmpty(x.Sid) && !string.IsNullOrWhiteSpace(x.Text) && DateTime.UtcNow - x.Utc < HeldMaxAge).GroupBy(x => x.Sid))
+            {
+                var list = g.Take(5).Select(x => new QueuedMsg(x.Text, FromPc: true) { Utc = x.Utc }).ToList();
+                _queued[g.Key] = list;
+                _said[g.Key] = new Said(string.Join("\n\n", list.Select(x => x.Text)), list[^1].Utc, "queued");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+    }
 
     /// <summary>앱을 껐다 켰을 때도 최근 1시간 안에 PC(미니펫·본창)에서 보내 아직 전달되지 않은 대기열(pc-queue)은 유지한다.</summary>
     private void RestoreRecentPcQueues()

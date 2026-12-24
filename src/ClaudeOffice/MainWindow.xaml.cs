@@ -46,6 +46,9 @@ public partial class MainWindow : Window
     private static string SharePath => Path.Combine(App.DataDir, "share.json");
     private readonly object _shareLock = new();
     private Dictionary<string, string> _nicks = new(StringComparer.Ordinal);
+    private Dictionary<string, long> _seen = new(StringComparer.Ordinal);   // 결재함에서 확인한 시각(화면이 share 로 알려 준다)
+    private long _reviewFrom = long.MaxValue;   // 이 시각 전에 끝난 일은 결재 대기로 세지 않는다. 화면이 알려 주기 전에는 아무것도 세지 않음
+    private System.Threading.Timer? _noticeTimer;
 
     public MainWindow()
     {
@@ -157,6 +160,7 @@ public partial class MainWindow : Window
         _settingsWindow = null;
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
         _presence.Stop();
+        _noticeTimer?.Dispose();
         _watcher.Dispose();
         _hooks.Dispose();
         RemoteHub.ClearAllStopFlags();   // 꺼진 뒤 남은 중단 표시가 다음 대화의 첫 도구를 막지 않게
@@ -241,9 +245,7 @@ public partial class MainWindow : Window
         {
             _remote.SettleApprovals(_watcher.States);
             _cloud.OnSnapshot(json);   // 휴대폰 보기를 켰으면 암호화해 올린다(꺼져 있으면 아무것도 안 함)
-            List<Notice> notices;
-            try { notices = _notifier.OnSnapshot(json, NameOf); }
-            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { notices = []; }
+            var notices = CheckNotices(json);
             int waitCount = 0;
             string? firstWaitId = null, firstWaitName = null;
             try { (waitCount, firstWaitId, firstWaitName) = ParseWaitingInfo(json); }
@@ -252,14 +254,19 @@ public partial class MainWindow : Window
             {
                 Post(json);
                 _tray?.SetWaiting(waitCount, firstWaitId, firstWaitName);
-                foreach (var n in notices)
-                {
-                    ShowNotice(n);
-                    var kind = n.Title.Contains('✅') ? "done" : "ask";
-                    Post(JsonSerializer.Serialize(new { type = "sound", kind }));
-                }
+                ShowNotices(notices);
             });
         };
+        // 모두 조용하면 스냅샷이 새로 나오지 않는다 — "오래 기다림"은 시계로 따로 본다
+        _noticeTimer = new System.Threading.Timer(_ =>
+        {
+            _remote.SweepStopFlags(DateTime.UtcNow);
+            _remote.SweepListeners();
+            if (_watcher.LastSnapshot is not { } last) return;
+            Dispatcher.InvokeAsync(SendDueSays);
+            var notices = CheckNotices(last, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            if (notices.Count > 0) Dispatcher.InvokeAsync(() => ShowNotices(notices));
+        }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
         _cloud.StatusChanged += json => Dispatcher.InvokeAsync(() => Post(json));
         _cloud.NotesFromPhone += edits => Dispatcher.InvokeAsync(() => ApplyPhoneEdits(edits));
         _cloud.RemoteFromPhone += _remote.FromPhone;
@@ -293,6 +300,93 @@ public partial class MainWindow : Window
         lock (_shareLock) return _nicks.TryGetValue(id, out var nick) ? nick : name;
     }
 
+    private long SeenAt(string id)
+    {
+        lock (_shareLock) return Math.Max(_reviewFrom, _seen.GetValueOrDefault(id));
+    }
+
+    private List<Notice> CheckNotices(string json, long? at = null)
+    {
+        try { return _notifier.OnSnapshot(json, NameOf, SeenAt, at); }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { return []; }
+    }
+
+    // ───────────────────────── ⏰ 예약 지시 ─────────────────────────
+
+    private readonly SaySchedule _schedule = new(Path.Combine(App.DataDir, "schedule.json"));
+
+    private void SendSchedule() => PostChat(new { type = "schedule", items = _schedule.Items });
+
+    /// <summary>지금 화면에 보이는 그 세션의 값 하나(act·entry …). 없으면 null.</summary>
+    private string? SnapshotValue(string sid, string key)
+    {
+        if (_watcher.LastSnapshot is not { } snap) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(snap);
+            foreach (var s in doc.RootElement.GetProperty("sessions").EnumerateArray())
+                if (s.GetProperty("id").GetString() == sid)
+                    return s.TryGetProperty(key, out var v) ? v.GetString() : null;
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { }
+        return null;
+    }
+
+    /// <summary>PC 화면에서 보낸 지시(상세·대화방·미니위젯·예약).</summary>
+    private void SayFromScreen(string sid, string text, int max)
+    {
+        var entry = SnapshotValue(sid, "entry");
+        _remote.SayFromPc(sid, text, max, entry);
+        if (!sid.StartsWith("mcp_")) return;
+        _remote.RegisterMcpSession(sid, entry);
+        _watcher.ApplyVirtualInstruction(sid, text);
+        _ = DeliverToExternalAiWindowAsync(sid, text);
+    }
+
+    /// <summary>때가 된 예약 지시를 보내고 결과를 알린다. 세션이 없거나 때를 많이 놓쳤으면 보내지 않고 목록에 남긴다.</summary>
+    private void SendDueSays()
+    {
+        if (App.DemoMode) return;
+        var due = _schedule.TakeDue(DateTimeOffset.UtcNow, sid =>
+            sid.StartsWith("mcp_") ? (SnapshotValue(sid, "act") is null ? "gone" : null)
+            : !RemoteHub.Installed ? "off"
+            : _remote.IsListening(sid) ? null
+            : _remote.IsClosed(sid) || SnapshotValue(sid, "act") is null or "away" ? "gone" : null);
+        if (due.Count == 0) return;
+        var notices = new List<Notice>();
+        foreach (var x in due)
+        {
+            bool now = x.Sid.StartsWith("mcp_") || _remote.IsListening(x.Sid);
+            var name = NameOf(x.Sid, SnapshotValue(x.Sid, "name") ?? L.T("직원", "Employee"));
+            if (x.Fail is null) SayFromScreen(x.Sid, x.Text, RemoteHub.MaxText);
+            var title = x.Fail != null ? L.T($"⏰ {name} — 예약한 지시를 못 보냈어요", $"⏰ {name} — Scheduled instruction not sent")
+                : now ? L.T($"⏰ {name} — 예약한 지시를 보냈어요", $"⏰ {name} — Scheduled instruction sent")
+                : L.T($"⏰ {name} — 예약한 지시를 맡아 뒀어요", $"⏰ {name} — Scheduled instruction is held");
+            var why = x.Fail switch
+            {
+                "late" => L.T("그때 PC나 Claude Office가 꺼져 있었어요. ", "The PC or Claude Office was off at that time. "),
+                "gone" => L.T("그 세션이 닫혀 있어요. ", "That session is closed. "),
+                "off" => L.T("Claude Code와 연결이 꺼져 있어요. ", "Claude Code is not connected. "),
+                _ => now ? "" : L.T("그 창에서 한 번 답을 마치면 전달돼요. ", "It is delivered after the next answer in its window. "),
+            };
+            var body = why + (x.Text.Length > 80 ? x.Text[..80] + "…" : x.Text);
+            notices.Add(new Notice(title, body, x.Sid));
+            PostChat(new { type = "toast", icon = "⏰", duration = 6000, msg = title[2..] + " · " + body });
+        }
+        SendSchedule();
+        ShowNotices(notices);
+    }
+
+    private void ShowNotices(List<Notice> notices)
+    {
+        foreach (var n in notices)
+        {
+            ShowNotice(n);
+            var kind = n.Title.Contains('✅') || n.Title.Contains("📋", StringComparison.Ordinal) ? "done" : "ask";
+            Post(JsonSerializer.Serialize(new { type = "sound", kind }));
+        }
+    }
+
     private (int Count, string? FirstId, string? FirstName) ParseWaitingInfo(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -303,7 +397,7 @@ public partial class MainWindow : Window
         foreach (var e in sessions.EnumerateArray())
         {
             var act = e.TryGetProperty("act", out var a) ? a.GetString() : null;
-            if (act is not ("waiting" or "asking")) continue;
+            if (act is not ("waiting" or "asking" or "failed")) continue;
             count++;
             if (firstId is null)
             {
@@ -625,6 +719,8 @@ public partial class MainWindow : Window
     private void ApplyShare(string json)
     {
         var nicks = new Dictionary<string, string>(StringComparer.Ordinal);
+        var seen = new Dictionary<string, long>(StringComparer.Ordinal);
+        long from = long.MaxValue;
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -633,9 +729,13 @@ public partial class MainWindow : Window
                 foreach (var p in notes.EnumerateObject())
                     if (p.Value.ValueKind == JsonValueKind.Object && p.Value.TryGetProperty("nick", out var nick) && nick.GetString() is { Length: > 0 } s)
                         nicks[p.Name] = s;
+            if (doc.RootElement.TryGetProperty("seen", out var sn) && sn.ValueKind == JsonValueKind.Object)
+                foreach (var p in sn.EnumerateObject())
+                    if (p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt64(out var ms)) seen[p.Name] = ms;
+            if (doc.RootElement.TryGetProperty("reviewFrom", out var rf) && rf.ValueKind == JsonValueKind.Number && rf.TryGetInt64(out var rfMs) && rfMs > 0) from = rfMs;
         }
         catch (JsonException) { return; }
-        lock (_shareLock) _nicks = nicks;
+        lock (_shareLock) (_nicks, _seen, _reviewFrom) = (nicks, seen, from);
         _cloud.OnShare(json);
     }
 
@@ -1011,6 +1111,9 @@ public partial class MainWindow : Window
             notifyWaiting = s.NotifyWaiting,
             notifyDone = s.NotifyDone,
             notifyDoneMinutes = s.NotifyDoneMinutes,
+            notifyAgain = s.NotifyAgain,
+            notifyAgainMinutes = s.NotifyAgainMinutes,
+            notifyAgainDone = s.NotifyAgainDone,
             notifySound = s.NotifySound,
             quietEnabled = s.QuietEnabled,
             quietStart = s.QuietStart,
@@ -1057,6 +1160,56 @@ public partial class MainWindow : Window
         _settingsWindow?.Post(json);
     }
 
+    private static readonly JsonSerializerOptions ChatJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    private async Task SendChatAsync(string sid)
+    {
+        var path = _watcher.TranscriptPathOf(sid);
+        ChatLog? log = null;
+        try { if (path != null) log = await Task.Run(() => ChatHistory.Read(path)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        PostChat(new { type = "chat", id = sid, items = log?.Items, cut = log?.Cut ?? false });
+    }
+
+    private CancellationTokenSource? _finding;
+
+    /// <summary>모든 대화에서 찾기: 새로 찾으면 앞의 것은 그만둔다. 결과는 본창에만 보낸다.</summary>
+    private async Task FindChatsAsync(string query, int seq)
+    {
+        _finding?.Cancel();
+        var cts = _finding = new CancellationTokenSource();
+        try
+        {
+            var found = await Task.Run(() => ChatSearch.Find(_watcher.Root, query, cts.Token));
+            if (!cts.IsCancellationRequested) PostChat(new { type = "found", seq, items = found });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { PostChat(new { type = "found", seq, items = Array.Empty<ChatFound>(), failed = true }); }
+    }
+
+    /// <summary>찾은 자리의 앞뒤 대화. 화면이 보낸 이름은 기록 폴더 안의 파일 이름과 견줄 때만 쓴다(경로로 쓰지 않는다).</summary>
+    private async Task SendAroundAsync(string sid, long pos)
+    {
+        (List<ChatItem> Items, int Before) r = ([], 0);
+        try
+        {
+            r = await Task.Run(() =>
+            {
+                var path = new DirectoryInfo(_watcher.Root).EnumerateDirectories().SelectMany(d => d.EnumerateFiles("*.jsonl"))
+                    .FirstOrDefault(f => Path.GetFileNameWithoutExtension(f.Name).Equals(sid, StringComparison.OrdinalIgnoreCase))?.FullName;
+                return path is null ? ([], 0) : ChatHistory.Around(path, pos);
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        PostChat(new { type = "around", id = sid, pos, items = r.Items, before = r.Before });
+    }
+
+    /// <summary>대화 내용은 본창에만(위젯·설정 창·휴대폰에는 보내지 않는다).</summary>
+    private void PostChat(object message)
+    {
+        if (_pageReady) Web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(message, ChatJson));
+    }
+
     private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         // 앱 자체 화면(office.local)이 보낸 것만 — 다른 주소의 페이지(휴대폰 페이지 등)가 설정을 바꾸지 못하게
@@ -1078,6 +1231,7 @@ public partial class MainWindow : Window
                         Post("{\"type\":\"share\",\"data\":" + (LoadShare() is { } saved && IsJsonObject(saved) ? saved : "null") + "}");
                         Post("{\"type\":\"remote\",\"data\":" + _remote.StateJson() + "}");
                         SendAiPlatforms(silent: true);
+                        SendSchedule();
                     }
                     if (sender != null && _pendingSelect is { } sel) { _pendingSelect = null; SelectSession(sel); }
                     if (sender != null && _pendingSettings is { } setTab) { _pendingSettings = null; OpenSettings(setTab); }
@@ -1098,6 +1252,9 @@ public partial class MainWindow : Window
                                 case "notifyWaiting": s.NotifyWaiting = on; break;
                                 case "notifyDone": s.NotifyDone = on; break;
                                 case "notifyDoneMinutes": s.NotifyDoneMinutes = Math.Clamp(num, 1, 600); break;
+                                case "notifyAgain": s.NotifyAgain = on; break;
+                                case "notifyAgainMinutes": s.NotifyAgainMinutes = Math.Clamp(num, 1, 600); break;
+                                case "notifyAgainDone": s.NotifyAgainDone = on; break;
                                 case "notifySound": s.NotifySound = on; break;
                                 case "quietEnabled": s.QuietEnabled = on; break;
                                 case "quietStart": s.QuietStart = Math.Clamp(num, 0, 23); break;
@@ -1367,38 +1524,29 @@ public partial class MainWindow : Window
                     }
                     break;
                 case "pet-say":
-                {
                     if (!App.DemoMode && root.TryGetProperty("sid", out var saySid) && root.TryGetProperty("text", out var sayTxt)
                         && saySid.GetString() is { Length: > 0 } sId && sayTxt.GetString() is { Length: > 0 } sText)
                     {
-                        string? sessionEntry = null;
-                        if (_watcher.LastSnapshot is { } saySnap)
-                        {
-                            try
-                            {
-                                using var sayDoc = JsonDocument.Parse(saySnap);
-                                foreach (var s in sayDoc.RootElement.GetProperty("sessions").EnumerateArray())
-                                {
-                                    if (s.GetProperty("id").GetString() == sId)
-                                    {
-                                        sessionEntry = s.TryGetProperty("entry", out var eEntry) ? eEntry.GetString() : null;
-                                        break;
-                                    }
-                                }
-                            }
-                            catch { }
-                        }
-
-                        _remote.SayFromPc(sId, sText, aiProvider: sessionEntry);
-                        if (sId.StartsWith("mcp_"))
-                        {
-                            _remote.RegisterMcpSession(sId, sessionEntry);
-                            _watcher.ApplyVirtualInstruction(sId, sText);
-                            _ = DeliverToExternalAiWindowAsync(sId, sText);
-                        }
+                        bool handOff = root.TryGetProperty("handoff", out var ho) && ho.ValueKind == JsonValueKind.True;   // 일 넘기기는 앞 직원의 답변까지 실어 길다
+                        SayFromScreen(sId, sText, handOff ? RemoteHub.MaxHandOff : RemoteHub.MaxText);
                     }
                     break;
-                }
+                case "sched-add":   // 예약 지시
+                    if (!App.DemoMode && root.TryGetProperty("sid", out var scSid) && root.TryGetProperty("text", out var scText)
+                        && root.TryGetProperty("at", out var scAt) && scAt.TryGetInt64(out var at))
+                    {
+                        if (!_schedule.Add(scSid.GetString() ?? "", scText.GetString() ?? "", at, DateTimeOffset.UtcNow))
+                            PostChat(new { type = "toast", icon = "⏰", duration = 5000, msg = L.T("예약하지 못했어요 (24시간 안, 모두 20개까지)", "Couldn't schedule it (within 24 hours, up to 20 in total)") });
+                        SendSchedule();
+                    }
+                    break;
+                case "sched-del":
+                    if (!App.DemoMode && root.TryGetProperty("id", out var scId) && scId.GetString() is { Length: > 0 } delId)
+                    {
+                        _schedule.Remove(delId);
+                        SendSchedule();
+                    }
+                    break;
                 case "broadcast-say":
                 {
                     if (!App.DemoMode && root.TryGetProperty("text", out var bTxt) && bTxt.GetString() is { Length: > 0 } broadcastText)
@@ -1501,9 +1649,33 @@ public partial class MainWindow : Window
                 case "open-url":
                     if (root.TryGetProperty("url", out var url)) OpenUrl(url.GetString());
                     break;
+                case "chat":   // 대화방: 이 세션의 지난 지시·답변을 기록 파일에서 읽어 화면에 준다
+                    if (!App.DemoMode && root.TryGetProperty("id", out var chatEl) && chatEl.GetString() is { Length: > 0 } chatSid)
+                        _ = SendChatAsync(chatSid);
+                    break;
+                case "find":   // 모든 대화에서 찾기
+                    if (!App.DemoMode && root.TryGetProperty("q", out var fq) && fq.GetString() is { Length: > 0 and <= 200 } findText
+                        && root.TryGetProperty("seq", out var fseq) && fseq.TryGetInt32(out var findSeq))
+                        _ = FindChatsAsync(findText, findSeq);
+                    break;
+                case "find-stop":
+                    _finding?.Cancel();
+                    break;
+                case "around":   // 찾은 자리의 앞뒤 대화
+                    if (!App.DemoMode && root.TryGetProperty("id", out var arId) && arId.GetString() is { Length: > 0 } arSid
+                        && root.TryGetProperty("pos", out var arPos) && arPos.TryGetInt64(out var aroundPos))
+                        _ = SendAroundAsync(arSid, aroundPos);
+                    break;
                 case "open-folder":   // 직원의 작업 폴더 — 화면이 보낸 경로가 아니라 지금 스냅샷에 있는 그 세션의 cwd 만 연다
                     if (!App.DemoMode && root.TryGetProperty("id", out var fid) && CwdOf(fid.GetString()) is { } cwd && Directory.Exists(cwd))
                         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{cwd}\"") { UseShellExecute = true });
+                    break;
+                case "new-chat":   // 새 직원 부르기: 새 콘솔 창에 Claude Code 를 연다
+                    if (!App.DemoMode && root.TryGetProperty("cwd", out var ncCwd) && ncCwd.GetString() is { Length: > 0 } newCwd)
+                        OpenNewChat(newCwd, root.TryGetProperty("text", out var ncText) ? ncText.GetString() : null);
+                    break;
+                case "pick-folder":
+                    if (!App.DemoMode && !App.Offscreen) PickFolder();
                     break;
                 case "focus-session":   // 이 세션이 돌아가는 VS Code·터미널 창을 찾아 맨 앞으로 가져온다
                     if (!App.DemoMode && !App.Offscreen && root.TryGetProperty("id", out var fsid) && fsid.GetString() is { Length: > 0 } targetSid)
@@ -1698,8 +1870,9 @@ public partial class MainWindow : Window
         bool wasWidget = App.Settings.Widget;
         App.Settings.StartMinimized = false;
         App.Settings.CloseToTray = true;
-        App.Settings.NotifyWaiting = App.Settings.NotifyDone = App.Settings.NotifySound = true;
-        App.Settings.NotifyDoneMinutes = 10;
+        App.Settings.NotifyWaiting = App.Settings.NotifyDone = App.Settings.NotifySound = App.Settings.NotifyAgain = true;
+        App.Settings.NotifyDoneMinutes = App.Settings.NotifyAgainMinutes = 10;
+        App.Settings.NotifyAgainDone = false;
         App.Settings.QuietEnabled = false;
         App.Settings.QuietStart = 22;
         App.Settings.QuietEnd = 8;
@@ -1732,6 +1905,52 @@ public partial class MainWindow : Window
               $"- 훅: {(HookSetup.IsInstalled() ? "연결됨" : "안 됨")} · Git Bash: {(HookSetup.FindGitBash() != null ? "있음" : "없음")}\n" +
               (hasErrorLog ? "- 오류 기록: 데이터 폴더(⚙️ → 정보 → 데이터 폴더)의 error.log 에서 관련 부분을 붙여 주세요 — 폴더 경로·사용자 이름이 들어 있을 수 있으니 확인 후\n" : "");
         return $"https://github.com/{UpdateChecker.Repo}/issues/new?body={Uri.EscapeDataString(body)}";
+    }
+
+    private readonly HashSet<string> _pickedFolders = new(StringComparer.OrdinalIgnoreCase);
+
+    private void PickFolder()
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = L.T("새 직원이 일할 폴더", "Folder for the new employee") };
+        if (dlg.ShowDialog(this) != true) return;
+        _pickedFolders.Add(dlg.FolderName);
+        PostChat(new { type = "folder", path = dlg.FolderName });
+    }
+
+    /// <summary>새 Claude Code 세션을 연다. 폴더는 지금 사무실에 있는 직원의 작업 폴더나 폴더 고르기 창에서 고른 것만 받는다.</summary>
+    private void OpenNewChat(string cwd, string? text)
+    {
+        void Done(bool ok, string msg) => PostChat(new { type = "new-chat", ok, msg });
+        if (!_pickedFolders.Contains(cwd) && !SnapshotFolders().Contains(cwd, StringComparer.OrdinalIgnoreCase) || !Directory.Exists(cwd))
+        {
+            Done(false, L.T("그 폴더를 찾을 수 없어요. 다시 골라 주세요", "That folder can't be found. Pick another one"));
+            return;
+        }
+        if (ClaudeLauncher.FindExe() is not { } exe)
+        {
+            Done(false, L.T("이 PC에서 claude 명령을 찾지 못했어요. Claude Code(터미널용)를 설치해 주세요", "The claude command was not found on this PC. Install Claude Code for the terminal"));
+            return;
+        }
+        if (text?.Length > RemoteHub.MaxHandOff) text = text[..RemoteHub.MaxHandOff];
+        try
+        {
+            var psi = ClaudeLauncher.StartInfo(exe, cwd, text);
+            psi.CreateNoWindow = App.Offscreen;   // 화면 밖 시험에서는 콘솔 창도 띄우지 않는다
+            using var p = Process.Start(psi);
+            Done(true, L.T("새 창에서 Claude를 열었어요. 처음 여는 폴더면 그 창에서 신뢰할지 물어봐요", "Opened Claude in a new window. For a new folder, it first asks there whether you trust it"));
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            Done(false, L.T("Claude를 열지 못했어요: ", "Couldn't open Claude: ") + ex.Message);
+        }
+    }
+
+    private List<string> SnapshotFolders()
+    {
+        if (_watcher.LastSnapshot is not { } snap) return [];
+        using var doc = JsonDocument.Parse(snap);
+        return doc.RootElement.GetProperty("sessions").EnumerateArray()
+            .Select(s => s.TryGetProperty("cwd", out var c) ? c.GetString() : null).OfType<string>().ToList();
     }
 
     private string? CwdOf(string? id)
@@ -2231,25 +2450,8 @@ public partial class MainWindow : Window
     private void StopSession(string? id)
     {
         if (string.IsNullOrEmpty(id)) return;
-        _remote.RequestStop(id);
-        string? cwd = null;
-        if (_watcher.LastSnapshot is { } snap)
-        {
-            try
-            {
-                using var doc = JsonDocument.Parse(snap);
-                foreach (var s in doc.RootElement.GetProperty("sessions").EnumerateArray())
-                {
-                    if (s.GetProperty("id").GetString() == id)
-                    {
-                        cwd = s.TryGetProperty("cwd", out var c) ? c.GetString() : null;
-                        break;
-                    }
-                }
-            }
-            catch { }
-        }
-        ApprovalProbe.TerminateToolProcesses(id, cwd);
+        _remote.RequestStop(id, idle: SnapshotValue(id, "act") is null or "idle" or "sleeping" or "away" or "failed");
+        ApprovalProbe.TerminateToolProcesses(id, SnapshotValue(id, "cwd"));
     }
 
     private static bool IsJsonObject(string text)

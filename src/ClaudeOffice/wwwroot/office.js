@@ -14,7 +14,7 @@
  */
 
 // 이 화면 파일의 버전 — csproj 의 <Version> 과 같아야 한다(다르면 빌드가 멈춘다). 휴대폰 화면이 최신인지 설정 맨 위에 보여 준다
-const PAGE_VERSION = '1.9.54';
+const PAGE_VERSION = '1.9.62';
 
 // ───────────────────────────── 연결 ─────────────────────────────
 
@@ -856,7 +856,54 @@ let remoteShare = null;   // 휴대폰 보기: PC가 함께 올린 { office, not
 let remoteState = null;   // 자리 비움 원격 상태(PC 앱은 {type:"remote"}, 휴대폰은 요약의 remote) — 아래 "자리 비움 원격"
 let remotePcVersion = '';   // 휴대폰 보기: PC 앱 버전(1.1.2 부터 요약에 실어 보낸다)
 const noteOf = (id) => (REMOTE ? remoteShare?.notes?.[id] : notes[id]) || {};
+/** 지시를 훅이 아니라 다른 길로 받는 외부 AI(앱이 mcp_ 번호를 준다). 데스크톱·VS Code 에서 연 Claude 는 entry 가 달라도 여느 세션이다. */
+const isVirtualSession = (s) => !!s?.id?.startsWith('mcp_');
 const displayName = (s) => noteOf(s.id).nick || s.name;
+
+// ── 결재 대기: 일을 마쳤는데(s.done) 아직 열어 보지 않은 직원. 상세 창을 열거나 결재함에서 [확인]하면 풀리고, 새 지시를 받으면 앱이 done 을 비운다 ──
+// 이 기능을 처음 켠 시각(reviewFrom) 전에 끝난 일은 세지 않는다(업데이트하자마자 옛일이 한꺼번에 쌓이지 않게).
+const SEEN_MAX = 300;
+const seen = store.get('seen', {}) || {};
+let reviewFrom = store.get('reviewFrom', 0);
+if (!reviewFrom && !REMOTE && !DEMO) { reviewFrom = Date.now(); store.set('reviewFrom', reviewFrom); }
+const seenAt = (id) => Math.max(seen[id] || 0, REMOTE ? remoteShare?.seen?.[id] || 0 : 0, REMOTE ? remoteShare?.reviewFrom ?? Infinity : reviewFrom);
+const needsReview = (s) => !WIDGET_WINDOW && !!s.done && (s.act === 'idle' || s.act === 'sleeping' || s.act === 'away') && s.done > seenAt(s.id);
+
+function markSeen(...list) {
+  let changed = false;
+  for (const s of list) if (s && needsReview(s)) { seen[s.id] = s.done; changed = true; }
+  if (!changed) return;
+  const ids = Object.keys(seen);
+  if (ids.length > SEEN_MAX) ids.sort((a, b) => seen[a] - seen[b]).slice(0, ids.length - SEEN_MAX).forEach((k) => delete seen[k]);
+  store.set('seen', seen);
+  shareToApp();   // PC 에서 확인한 것은 휴대폰에서도 풀린다(휴대폰에서 확인한 것은 그 휴대폰에서만)
+  refreshHud();
+  renderInbox();
+  if (appMode === 'office') renderCleanOffice();
+}
+
+/** 이름표·카드에 쓸 표시: 빨강 = 지금 답을 기다림, 노랑 = 결재 대기. */
+const markOf = (s) => (isWaiting(s) ? 'wait' : needsReview(s) ? 'review' : null);
+const REVIEW_LABEL = T('결재 대기', 'To review');
+
+/** 진행 단계: 할 일 목록을 쓰면 그 완료 수, 아니면 1 파악 → 2 작업 → 3 보고. 쉬는 직원은 null. */
+function progressOf(s) {
+  if (!(actOf(s).busy || markOf(s))) return null;
+  const todos = s.todos || [];
+  if (todos.length && !todos.every((x) => x.status === 'completed')) {
+    const done = todos.filter((x) => x.status === 'completed').length;
+    return { done, total: todos.length, text: `${done}/${todos.length} ` + T('할 일', 'to-dos') };
+  }
+  if (!s.stage) return null;
+  return { done: s.stage, total: 3, text: `${s.stage}/3 ` + [T('파악', 'Study'), T('작업', 'Work'), T('보고', 'Report')][s.stage - 1] };
+}
+
+// ── ⭐ 자주 쓰는 지시: PC 에서 저장하고 휴대폰은 그대로 받아 쓴다. 저장한 적이 없으면(null) 기본 문구 ──
+const QUICK_MAX = 12, QUICK_LEN = 300;
+const QUICK_DEFAULT = [T('계속 진행해줘', 'Please continue'), T('지금까지 한 일을 요약해줘', 'Summarize what you have done so far'), T('변경한 내용을 점검해줘', 'Review the changes you made')];
+const cleanQuick = (l) => (Array.isArray(l) ? l.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, QUICK_LEN)).slice(0, QUICK_MAX) : null);
+const quickList = () => cleanQuick(REMOTE ? remoteShare?.quick : store.get('quick', null)) || QUICK_DEFAULT;
+function saveQuick(list) { store.set('quick', list); shareToApp(); }
 
 /** 사무실 이름·별명·메모·가구·코인·고양이 상태를 앱에 넘긴다 — 휴대폰 보기를 켰으면 요약과 함께 암호화해 올라간다. */
 const shareToApp = () => {
@@ -875,6 +922,9 @@ const shareToApp = () => {
       disabledFurniture: df,
       coins: c,
       cat: cat,
+      seen: store.get('seen', {}),   // 다른 창(설정)이 보낼 때도 최신 것이 가게 저장소에서 읽는다
+      reviewFrom: store.get('reviewFrom', 0),
+      quick: store.get('quick', null),
     }
   });
 };
@@ -923,6 +973,7 @@ function onSavedShare(saved) {
       store.set('teams', teamPrefs); store.set('teamOrder', teamOrder); store.set('seatOrder', seatOrder);
       teamRev++; layoutKey = '';
     }
+    if (cleanQuick(saved.quick) && store.get('quick', null) === null) store.set('quick', cleanQuick(saved.quick));
     if (!officeName && typeof saved.office === 'string' && saved.office.trim()) setOfficeName(saved.office.slice(0, 30));
     if (Array.isArray(saved.furniture) && saved.furniture.length > 0) {
       const local = typeof getOwnedFurniture === 'function' ? getOwnedFurniture() : [];
@@ -1122,6 +1173,7 @@ function selectSession(id) {
   if (!settingsEl.hidden) setSettingsOpen(false);
   selectedId = id;
   drawerFolded = false;
+  markSeen(data.sessions.find((s) => s.id === id));
   renderPanel();
   if (appMode === 'office') renderCleanOffice();
 }
@@ -1160,7 +1212,10 @@ function onSnapshot(snap) {
   refreshHud();
   refreshHookButton();
   refreshSettings();
+  if (selectedId && !drawerFolded && document.hasFocus()) markSeen(data.sessions.find((s) => s.id === selectedId));   // 열어 놓고 보는 중에 끝난 일
   if (selectedId) renderPanel();
+  renderInbox();
+  onChatSnapshot();
   if (whiteboardModalEl && !whiteboardModalEl.hidden) renderWhiteboardCards();
   if (achieveModalEl && !achieveModalEl.hidden) renderAchieveModal();
   if (DEMO && petOn()) renderPet();
@@ -1180,8 +1235,9 @@ const ACT = {
   delegating: { label: T('인턴 지휘', 'Leading interns'),      pose: 'type',  screen: 'team',   bubble: 'normal',  tone: '#d7a6ff', busy: true },
   planning:   { label: T('계획 정리', 'Planning'),             pose: 'think', screen: 'todo',   bubble: 'thought', tone: '#ffd27a', busy: true },
   working:    { label: T('작업 중', 'Working'),                pose: 'type',  screen: 'code',   bubble: 'normal',  tone: '#ffd27a', busy: true },
-  asking:     { label: T('질문 답변 대기', 'Waiting for answer'), pose: 'raise', screen: 'alert',  bubble: 'alert',   tone: '#ffb347', wait: true },
-  waiting:    { label: T('승인 대기', 'Needs approval'),       pose: 'raise', screen: 'alert',  bubble: 'alert',   tone: '#ffb347', wait: true },
+  asking:     { label: T('질문 답변 대기', 'Waiting for answer'), pose: 'raise', screen: 'alert',  bubble: 'alert',   tone: '#ff9a8a', wait: true },
+  waiting:    { label: T('승인 대기', 'Needs approval'),       pose: 'raise', screen: 'alert',  bubble: 'alert',   tone: '#ff9a8a', wait: true },
+  failed:     { label: T('오류로 멈춤', 'Stopped'),            pose: 'idle',  screen: 'alert',  bubble: 'alert',   tone: '#ff9a8a', wait: true },
   idle:       { label: T('대기', 'Idle'),                      pose: 'idle',  screen: 'saver',  bubble: 'calm',    tone: '#c9c3d9' },
   sleeping:   { label: T('졸음', 'Dozing'),                    pose: 'sleep', screen: 'off',    bubble: 'zzz',     tone: '#8f88a8' },
   away:       { label: T('퇴근', 'Gone home'),                 pose: 'away',  screen: 'off',    bubble: 'none',    tone: '#6f6987' },
@@ -1194,9 +1250,11 @@ const actOf = (s) => ACT[s.act] || ACT.working;
  */
 function sessionStatus(s) {
   if (!s) return { label: T('대기', 'Idle'), icon: '☕' };
+  if (needsReview(s)) return { label: REVIEW_LABEL, icon: '📋' };
   if (s.act === 'away') return { label: T('퇴근', 'Gone home'), icon: '🌙' };
   if (s.act === 'sleeping') return { label: T('졸음', 'Dozing'), icon: '💤' };
   const a = actOf(s);
+  if (s.act === 'failed') return { label: a.label, icon: '⚠️' };
   if (a.wait || s.act === 'waiting' || s.act === 'asking') {
     return { label: a.label || T('승인 대기', 'Needs approval'), icon: '✋' };
   }
@@ -1220,7 +1278,8 @@ function sessionStatus(s) {
 const BUBBLE = {
   normal:  { bg: '#ffffff', border: '#2a2440', fg: '#221d33' },
   thought: { bg: '#f1f0ff', border: '#5a5180', fg: '#3a3360', thought: true },
-  alert:   { bg: '#ffd36b', border: '#8a4b00', fg: '#3a2000', pulse: true },
+  alert:   { bg: '#ff7467', border: '#7a1410', fg: '#2b0503', pulse: true },   // 빨강: 지금 답을 기다림
+  review:  { bg: '#ffd36b', border: '#8a4b00', fg: '#3a2000' },                 // 노랑: 결재 대기
   calm:    { bg: 'rgba(255,255,255,0.80)', border: 'rgba(42,36,64,0.55)', fg: '#4a4560' },
 };
 
@@ -1365,7 +1424,7 @@ function visibleSessions() {
   return list.filter((s) => keep.has(s.id));
 }
 
-function isWaiting(s) { return s.act === 'waiting' || s.act === 'asking'; }
+function isWaiting(s) { return s.act === 'waiting' || s.act === 'asking' || s.act === 'failed'; }   // failed: 오류로 멈춤 — 다시 시켜야 움직인다
 
 /** 체크한 직원 중 지금 기록이 있는 사람 수(12시간이 지나 사라진 세션은 세지 않는다). */
 const pickedCount = () => data.sessions.filter((s) => pickedIds.has(s.id)).length;
@@ -1373,7 +1432,7 @@ const pickedCount = () => data.sessions.filter((s) => pickedIds.has(s.id)).lengt
 function ensureLayout() {
   const list = visibleSessions();
   const vw = viewW();   // 펼친 서랍(상세 패널·설정) 자리를 뺀 폭 — 서랍이 직원을 가리지 않게
-  const key = [vw, innerHeight, devicePixelRatio, zoom, teamRev, ...list.map((s) => s.id + '|' + s.team)].join(',');
+  const key = [vw, innerHeight, devicePixelRatio, zoom, teamRev, roomsOn(), ...list.map((s) => s.id + '|' + s.team)].join(',');
   if (key === layoutKey) return;
   layoutKey = key;
 
@@ -1388,20 +1447,23 @@ function ensureLayout() {
 
   // 화면에 다 들어가는 가장 큰 배율을 고른다(아트 1픽셀 = 화면 k픽셀, k는 정수). 그래도 넘치면 세로 스크롤.
   // 고해상도(배율 125% 등)에서는 k를 1씩 내려가며 더 촘촘하게 맞춘다.
-  let tight = null;
+  // 휴게실·회의실과 말풍선 여백은 다 들어갈 때만 — 직원이 많아 가장 작게 해도 넘치면 방을 빼고, 그래도 넘치면 여백도 뺀다.
+  let tight = null, withRooms = false, airy = true;
   const isMobile = (typeof REMOTE !== 'undefined' && REMOTE) || innerWidth <= 600;
   const minScale = isMobile ? 1 : 2;
   const kMax = Math.max(minScale, Math.round(4 * dpr)), kMin = Math.max(minScale, Math.round(minScale * dpr));
-  for (let k = kMax; k >= kMin; k--) {
-    const lw = Math.floor((vw * dpr) / k);
-    const viewLh = Math.floor((innerHeight * dpr) / k);
-    const plan = planZones([...teams.entries()], lw, cellHFor(k));
-    tight = { k, lw, viewLh, plan };
-    if (plan.height <= viewLh) break;
+  const planFor = (k) => planZones([...teams.entries()], Math.floor((vw * dpr) / k), cellHFor(k), airy ? zoneHeadFor(k) : ZONE_HEAD, withRooms);
+  for ([withRooms, airy] of [[true, true], [false, true], [false, false]]) {
+    if (withRooms && !(roomsOn() && !isMobile && list.length)) continue;
+    for (let k = kMax; k >= kMin; k--) {
+      tight = { k, lw: Math.floor((vw * dpr) / k), viewLh: Math.floor((innerHeight * dpr) / k), plan: planFor(k) };
+      if (tight.plan.height <= tight.viewLh) break;
+    }
+    if (tight.plan.height <= tight.viewLh && (!withRooms || tight.plan.rooms)) break;
   }
   if (!tight) {
     const lw = Math.floor((vw * dpr) / minScale);
-    tight = { k: minScale, lw, viewLh: Math.floor((innerHeight * dpr) / minScale), plan: planZones([...teams.entries()], lw, cellHFor(minScale)) };
+    tight = { k: minScale, lw, viewLh: Math.floor((innerHeight * dpr) / minScale), plan: planFor(minScale) };
   }
 
   // 기본 맞춤(Fit, zoom=0)은 화면에 다 들어가는 최적 배율(tight.k)
@@ -1412,7 +1474,7 @@ function ensureLayout() {
     best = tight;
   } else {
     const lw = Math.floor((vw * dpr) / targetK);
-    best = { k: targetK, lw, viewLh: Math.floor((innerHeight * dpr) / targetK), plan: planZones([...teams.entries()], lw, cellHFor(targetK)) };
+    best = { k: targetK, lw, viewLh: Math.floor((innerHeight * dpr) / targetK), plan: planFor(targetK) };
   }
   K = best.k;
   U = K / dpr;
@@ -1420,6 +1482,7 @@ function ensureLayout() {
   logicalH = Math.max(best.viewLh, best.plan.height);
   zones = best.plan.zones;
   desks = best.plan.desks;
+  rooms = best.plan.rooms;
   cssW = logicalW * U;
 
   art.width = logicalW;
@@ -1520,14 +1583,146 @@ function cellHFor(k) {
   return CELL_H + Math.max(0, Math.ceil(shortBy / u));
 }
 
-function planZones(teams, lw, cellH = CELL_H) {
+/** 팀 이름표 자리 높이. 작게 그릴수록 글자가 상대적으로 커져, 첫 줄 직원의 두 줄 말풍선이 팀 이름을 덮는다 → 그만큼 벌린다. */
+function zoneHeadFor(k) {
+  const u = k / dpr, fb = clamp(Math.round(4 * u), 11, 15), label = clamp(Math.round((ZONE_HEAD - 6) * u), 16, 24);
+  return Math.max(ZONE_HEAD, Math.ceil((2 * (fb + 4) + 26 + label) / u) - 12);
+}
+
+// ───────────────────────────── 🛋️ 휴게실 · 🤝 회의실 ─────────────────────────
+// 1분 넘게 쉬는 직원은 휴게실로, 인턴에게 일을 맡긴 직원은 인턴과 함께 회의실로 걸어간다. 지시를 받거나 승인이 필요하면 자리로 돌아온다.
+const ROOM_H = 56, SEAT_W = 30, TABLE_W = 98, LOUNGE_AFTER = 60000;
+let rooms = null;             // { lounge: {x,y,w,h,cap}, meeting: {…} } · 자리가 모자라면 null
+const places = new Map();     // 세션 ID → { where, idx, x, y, walk }
+let placesKey = '';
+const roomsOn = () => store.get('rooms', true) !== false;
+
+/** 책상 아래에 방 두 개를 놓는다. 폭이 모자라면 null. */
+function planRooms(lw, y, deskW) {
+  const total = Math.min(lw - 16, Math.max(deskW, 330));
+  const tables = total >= 420 ? 2 : 1;
+  const mw = 10 + tables * TABLE_W, w = total - ZONE_GAP - mw;
+  const cap = Math.min(8, Math.floor((w - 8) / SEAT_W));
+  if (cap < 2) return null;
+  const x = Math.floor((lw - total) / 2);
+  return { lounge: { x, y, w, h: ROOM_H, cap, pitch: Math.min(46, Math.floor((w - 8) / cap)) }, meeting: { x: x + w + ZONE_GAP, y, w: mw, h: ROOM_H, cap: tables } };
+}
+
+const loungeX = (i) => rooms.lounge.x + Math.floor((rooms.lounge.w - rooms.lounge.cap * rooms.lounge.pitch) / 2) + i * rooms.lounge.pitch + Math.floor((rooms.lounge.pitch - 24) / 2);
+const seatXY = (where, i) => (where === 'lounge'
+  ? { x: loungeX(i) + 5, y: rooms.lounge.y + 18 }
+  : { x: rooms.meeting.x + 8 + i * TABLE_W, y: rooms.meeting.y + 19 });
+
+function wantedRoom(s) {
+  if (isWaiting(s) || needsReview(s) || s.act === 'away') return 'desk';   // 나를 기다리는 직원은 늘 자기 자리에서 보이게
+  const resting = s.act === 'idle' || s.act === 'sleeping';
+  if ((s.interns || []).some((it) => it.act !== 'idle') && (s.act === 'delegating' || resting)) return 'meeting';
+  return s.act === 'sleeping' || (resting && s.since && now() - s.since > LOUNGE_AFTER) ? 'lounge' : 'desk';
+}
+
+/** 직원마다 지금 있을 곳을 정하고, 바뀌었으면 걸어가게 한다. 자리에 앉아 있으면 d.pos = null. */
+function updatePlaces(t) {
+  const snap = placesKey !== layoutKey;   // 처음 켰거나 배치가 바뀌었으면 걷지 않고 바로 그 자리에
+  placesKey = layoutKey;
+  const here = new Set(desks.map((d) => d.s.id));
+  for (const id of places.keys()) if (!rooms || !here.has(id)) places.delete(id);
+  if (!rooms) { for (const d of desks) d.pos = null; return; }
+
+  const want = new Map(desks.map((d) => [d, wantedRoom(d.s)]));
+  const taken = { lounge: new Set(), meeting: new Set() };
+  for (const [d, w] of want) {
+    const p = places.get(d.s.id);
+    if (!p || p.where !== w || w === 'desk') continue;
+    if (p.idx < rooms[w].cap) taken[w].add(p.idx); else places.delete(d.s.id);
+  }
+  for (const [d, w0] of want) {
+    let w = w0, p = places.get(d.s.id), idx = p?.idx || 0;
+    if (w !== 'desk' && p?.where !== w) {
+      idx = 0;
+      while (taken[w].has(idx)) idx++;
+      if (idx >= rooms[w].cap) w = 'desk'; else taken[w].add(idx);   // 빈자리가 없으면 제자리에서
+    }
+    if (w === 'desk' && !p) { d.pos = null; continue; }
+    const seat = { x: d.x + 12, y: d.y + 27 };
+    const to = w === 'desk' ? seat : seatXY(w, idx);
+    if (snap) p = { where: w, idx, ...to, walk: null };
+    else if (!p || p.where !== w) {
+      const from = p ? { x: p.x, y: p.y } : seat;
+      const way = rooms.lounge.y - 22;   // 책상과 방 사이 복도를 지나간다
+      const pts = [from, { x: from.x, y: way }, { x: to.x, y: way }, to];
+      const len = pts.slice(1).reduce((n, q, i) => n + Math.abs(q.x - pts[i].x) + Math.abs(q.y - pts[i].y), 0);
+      p = { where: w, idx, ...from, vx: 1, walk: { pts, len, t0: t, ms: clamp(len * 11, 700, 3600) } };
+    }
+    if (p.walk) {
+      let left = p.walk.len * Math.min(1, (t - p.walk.t0) / p.walk.ms);
+      for (let i = 1; i < p.walk.pts.length; i++) {
+        const a = p.walk.pts[i - 1], b = p.walk.pts[i], n = Math.abs(b.x - a.x) + Math.abs(b.y - a.y);
+        const f = n ? Math.min(1, left / n) : 1;
+        p.x = Math.round(a.x + (b.x - a.x) * f); p.y = Math.round(a.y + (b.y - a.y) * f);
+        if (b.x !== a.x) p.vx = b.x < a.x ? -1 : 1;
+        if (f < 1) break;
+        left -= n;
+      }
+      if (t - p.walk.t0 >= p.walk.ms) p.walk = null;
+    } else Object.assign(p, to);
+    if (w === 'desk' && !p.walk) { places.delete(d.s.id); d.pos = null; continue; }
+    places.set(d.s.id, p);
+    d.pos = p;
+  }
+}
+
+function drawRooms(t) {
+  if (!rooms) return;
+  const { lounge: l, meeting: m } = rooms;
+  drawZone({ ...l, color: '#4f5f52' });
+  drawZone({ ...m, color: '#46506e' });
+  for (let i = 0; i < l.cap; i++) {   // 1인용 소파
+    const x = loungeX(i), y = l.y + 21;
+    R(x, y, 24, 14, '#8a4f5c'); R(x, y, 24, 1, '#a8667a');
+    R(x + 2, y + 13, 20, 8, '#a8667a'); R(x + 2, y + 13, 20, 1, '#c07f92');
+    R(x, y + 10, 3, 12, '#7a4450'); R(x + 21, y + 10, 3, 12, '#7a4450');
+    R(x + 1, y + 22, 2, 2, '#3a2228'); R(x + 21, y + 22, 2, 2, '#3a2228');
+  }
+  for (let i = 0; i < m.cap; i++) drawMeetingTable(m.x + 22 + i * TABLE_W, m.y + 25, t);
+}
+
+/** 자리를 비운 직원(걷는 중·휴게실·회의실)과 따라다니는 인턴. 아래쪽 사람이 앞에 오게 그린다. */
+function drawRoomPeople(t) {
+  for (const d of desks.filter((x) => x.pos).sort((a, b) => a.pos.y - b.pos.y)) {
+    const p = d.pos, L = looks(d.s.id);
+    if (p.where === 'meeting' || p.walk) (d.s.interns || []).slice(0, 3).forEach((it, i) => { const q = internPos(d, i); drawIntern(q.x, q.y, it, t, i); });
+    const state = p.walk ? 'walk' : p.where === 'lounge' ? 'sit' : 'stand';
+    drawShimejiPerson(p.x, p.y, L, p.walk ? p.vx : 1, t, d.s, state);
+    if (state === 'sit' && d.s.act !== 'sleeping') { R(p.x + 11, p.y + 14, 3, 3, '#ececec'); P(p.x + 14, p.y + 15, '#ececec'); }   // 머그
+  }
+}
+
+/** 방 이름과 앉아 있는 직원 이름. */
+function drawRoomLabels() {
+  if (!rooms) return;
+  const at = (w) => desks.filter((d) => d.pos?.where === w && !d.pos.walk);
+  for (const [w, icon, name] of [['lounge', '🛋️', T('휴게실', 'Lounge')], ['meeting', '🤝', T('회의실', 'Meeting room')]]) {
+    const list = at(w);
+    drawTagLabel(rooms[w], `${icon} ${name}` + (list.length ? T(`  ·  ${list.length}명`, `  ·  ${list.length}`) : ''), true);   // 왼쪽 자리부터 앉아 말풍선이 이름표를 덮어서 오른쪽에 둔다
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.font = `600 ${fontSmall}px ${FONT}`;
+    for (const d of list) {
+      const text = ellipsize(displayName(d.s), (SEAT_W + 6) * U), x = (d.pos.x + 7) * U, y = (rooms[w].y + 46) * U;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillText(text, x + 1, y + 1);
+      ctx.fillStyle = '#f1ecff'; ctx.fillText(text, x, y);
+    }
+  }
+}
+
+function planZones(teams, lw, cellH = CELL_H, head = ZONE_HEAD, withRooms = false) {
   const avail = lw - 16;
   const maxCols = Math.max(1, Math.min(MAX_COLS, Math.floor((avail - ZONE_PAD * 2) / CELL_W)));
 
   const boxes = teams.map(([team, members]) => {
     const cols = Math.min(members.length, maxCols);
     const rows = Math.ceil(members.length / cols);
-    return { team, members, cols, w: cols * CELL_W + ZONE_PAD * 2, h: ZONE_HEAD + rows * cellH + ZONE_PAD };
+    return { team, members, cols, w: cols * CELL_W + ZONE_PAD * 2, h: head + rows * cellH + ZONE_PAD };
   });
 
   // 한 줄에 들어가는 만큼 팀 영역을 나란히 놓고, 줄마다 가운데 정렬
@@ -1542,22 +1737,24 @@ function planZones(teams, lw, cellH = CELL_H) {
   if (cur.length) rows.push(cur);
 
   const zonesOut = [], desksOut = [];
-  let y = WALL_H + ROW_GAP;
+  let y = WALL_H + ROW_GAP, deskW = 0;
   for (const row of rows) {
     const rowW = row.reduce((sum, b) => sum + b.w, 0) + ZONE_GAP * (row.length - 1);
+    deskW = Math.max(deskW, rowW);
     let x = Math.max(8, Math.floor((lw - rowW) / 2));
     let rowH = 0;
     for (const b of row) {
       zonesOut.push({ team: b.team, x, y, w: b.w, h: b.h, count: b.members.length, color: teamColor(b.team) });
       b.members.forEach((s, i) => {
-        desksOut.push({ s, x: x + ZONE_PAD + (i % b.cols) * CELL_W, y: y + ZONE_HEAD + Math.floor(i / b.cols) * cellH });
+        desksOut.push({ s, x: x + ZONE_PAD + (i % b.cols) * CELL_W, y: y + head + Math.floor(i / b.cols) * cellH });
       });
       x += b.w + ZONE_GAP;
       rowH = Math.max(rowH, b.h);
     }
     y += rowH + ROW_GAP;
   }
-  return { zones: zonesOut, desks: desksOut, height: y };
+  const roomsOut = withRooms ? planRooms(lw, y + 4, deskW) : null;
+  return { zones: zonesOut, desks: desksOut, rooms: roomsOut, height: roomsOut ? y + 4 + ROOM_H + ROW_GAP : y };
 }
 
 // 배치는 직원 구성이 바뀔 때만 다시 계산하지만, 상태는 스냅샷마다 바뀌므로
@@ -6541,9 +6738,9 @@ function drawZone(z) {
 // ───────────────────────────── 책상 한 칸 ─────────────────────────────
 // 한 칸(66×68) 안의 배치: 의자·사람(왼쪽, 오른쪽을 봄) → 책상 → 모니터 → 이름표(아래, 글자)
 
-function drawTrashCan(tx, ty, ctx, t) {
+function drawTrashCan(tx, ty, ctx, t, limit) {
   const tokens = ctx || 0;
-  const pct = tokens / MAX_CTX_TOKENS;
+  const pct = tokens / (limit || CTX_SMALL);
   // 휴지통 본체 (폭 6, 높이 7)
   R(tx, ty, 6, 1, '#787a85');         // 상단 테두리(림)
   R(tx, ty + 1, 6, 6, '#565860');     // 본체
@@ -6577,18 +6774,39 @@ function drawDesk(d, t) {
 
   R(x + 6, y + 51, 56, 2, 'rgba(0,0,0,0.18)');
   drawChair(x, y);
-  if (a.pose !== 'away') drawPerson(x, y, L, a.pose, t, s);
-  drawDeskBody(x, y);
+  const pose = needsReview(s) && a.pose === 'sleep' ? 'idle' : a.pose;   // 결재를 기다리는 동안은 졸지 않는다
+  if (pose !== 'away' && !d.pos) drawPerson(x, y, L, pose, t, s);
+  drawDeskBody(x, y, markOf(s));
+  drawDeskProgress(x + 26, y + 41, progressOf(s));
   drawMonitor(x + 36, y + 18, a.screen, t, hash(s.id));
   R(x + 26, y + 34, 9, 1, PAL.keyboard);
   drawDeco(x, y, L.deco);
-  drawTrashCan(x + 59, y + 43, s.ctx, t);
+  drawTrashCan(x + 59, y + 43, s.ctx, t, ctxLimit(s));
 
+  if (d.pos) return;   // 휴게실·회의실에 있으면 사람과 인턴은 drawRoomPeople 이 그린다
   const interns = s.interns || [];
-  interns.slice(0, 3).forEach((it, i) => drawIntern(internX(d, i), d.y + 33, it, t, i));
+  interns.slice(0, 3).forEach((it, i) => { const p = internPos(d, i); drawIntern(p.x, p.y, it, t, i); });
 }
 
-const internX = (d, i) => d.x - 3 - i * 9;
+/** 인턴이 서 있는 자리: 책상 옆 → 직원을 따라 걷는 중 → 회의 테이블 맞은편. */
+function internPos(d, i) {
+  const p = d.pos;
+  if (!p) return { x: d.x - 3 - i * 9, y: d.y + 33 };
+  if (p.walk || p.where !== 'meeting') return { x: p.x - (p.vx < 0 ? -1 : 1) * (12 + i * 9), y: p.y + 7 };
+  return { x: p.x + 64 + i * 9, y: p.y + 9 };
+}
+
+/** 책상 앞면의 진행 막대(30×3). 칸이 10개까지는 한 칸씩, 더 많으면 비율로. */
+function drawDeskProgress(x, y, p) {
+  if (!p) return;
+  R(x - 1, y - 1, 32, 5, '#2a1c10');
+  const on = p.done >= p.total ? '#7dffa0' : '#ffd27a', off = '#5c4128';
+  if (p.total > 10) { R(x, y, 30, 3, off); R(x, y, Math.round(30 * p.done / p.total), 3, on); return; }
+  for (let i = 0; i < p.total; i++) {
+    const x0 = Math.round(30 * i / p.total), x1 = Math.round(30 * (i + 1) / p.total);
+    R(x + x0, y, x1 - x0 - (i < p.total - 1 ? 1 : 0), 3, i < p.done ? on : off);
+  }
+}
 
 function drawChair(x, y) {
   R(x + 7, y + 26, 4, 15, PAL.chair);
@@ -6600,11 +6818,17 @@ function drawChair(x, y) {
   P(x + 10, y + 50, '#1f1f28'); P(x + 19, y + 50, '#1f1f28');
 }
 
-function drawDeskBody(x, y) {
-  R(x + 22, y + 35, 38, 1, PAL.deskTopHi);
-  R(x + 22, y + 36, 38, 3, PAL.deskTop);
-  R(x + 24, y + 39, 34, 10, PAL.deskFront);
-  R(x + 24, y + 39, 34, 1, PAL.deskShade);
+const DESK_MARK = {   // 윗면 밝은 선 · 윗면 · 앞면 · 그늘
+  wait: ['#ff8d80', '#e0483c', '#b5302a', '#7f1c19'],
+  review: ['#ffe28a', '#eebb3c', '#c4922a', '#8a6212'],
+};
+
+function drawDeskBody(x, y, mark) {
+  const [hi, top, front, low] = DESK_MARK[mark] || [PAL.deskTopHi, PAL.deskTop, PAL.deskFront, PAL.deskShade];
+  R(x + 22, y + 35, 38, 1, hi);
+  R(x + 22, y + 36, 38, 3, top);
+  R(x + 24, y + 39, 34, 10, front);
+  R(x + 24, y + 39, 34, 1, low);
   R(x + 44, y + 43, 6, 1, PAL.deskLeg);
   R(x + 25, y + 49, 2, 2, PAL.deskLeg);
   R(x + 55, y + 49, 2, 2, PAL.deskLeg);
@@ -6851,7 +7075,7 @@ function drawHead(hx, hy, L, pose, t, isStretching = false, s = null) {
 
   // 📊 컨텍스트 포화 시각 효과 (땀방울 & 얼음주머니)
   if (s && s.ctx) {
-    const ctxPct = s.ctx / MAX_CTX_TOKENS;
+    const ctxPct = s.ctx / ctxLimit(s);
     if (ctxPct >= 0.85) {
       const swTick = tick(t, 600, 2);
       P(hx + 8, hy + 2 + swTick, '#38bdf8');
@@ -7010,6 +7234,7 @@ function drawOverlay(t) {
   ctx.fillText(sign, cx, 15 * U);
 
   for (const z of zones) drawZoneLabel(z);
+  drawRoomLabels();
   for (const d of desks) drawNameplate(d);
   for (const d of desks) if (d.s.id === selectedId || d.s.id === hoverId) drawSelection(d, d.s.id === selectedId);
   for (const d of desks) drawInternChips(d);
@@ -7018,7 +7243,7 @@ function drawOverlay(t) {
   drawFloatingHearts(t);
   drawSnowflakes(t);
   drawCelebrationConfetti(t);
-  drawMeetingBubbles(t);
+  updateMeetingChat(t);
   drawCatOverlays(t);
   for (const d of desks) drawDeskBubble(d, t);   // 말풍선은 맨 위에
 }
@@ -7057,6 +7282,10 @@ function drawAmbientLighting(t) {
       ctx.arc(spotX, spotY, radius, 0, Math.PI * 2);
       ctx.fill();
     }
+    for (const r of rooms ? [rooms.lounge, rooms.meeting] : []) {   // 방에도 불을 켠다
+      ctx.fillStyle = 'rgba(255, 214, 130, 0.16)';
+      ctx.fillRect(r.x * U, r.y * U, r.w * U, r.h * U);
+    }
     if (isFurniturePlaced('arcade_cabinet')) {
       const ax = 15 * U, ay = (WALL_H + 16) * U, ar = 32 * U;
       const agrad = ctx.createRadialGradient(ax, ay, 2, ax, ay, ar);
@@ -7074,13 +7303,16 @@ function drawAmbientLighting(t) {
 }
 
 function drawZoneLabel(z) {
+  drawTagLabel(z, T(`📁 ${teamLabel(z.team)}  ·  ${z.count}명`, `📁 ${teamLabel(z.team)}  ·  ${z.count}`));
+}
+
+function drawTagLabel(z, text, right = false) {
   ctx.font = `700 ${fontSmall}px ${FONT}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  const text = T(`📁 ${teamLabel(z.team)}  ·  ${z.count}명`, `📁 ${teamLabel(z.team)}  ·  ${z.count}`);
   const h = clamp(Math.round((ZONE_HEAD - 6) * U), 16, 24);
   const w = Math.min(ctx.measureText(text).width + 16, z.w * U - 8);
-  const x = (z.x + 3) * U, y = (z.y + 3) * U;
+  const x = right ? (z.x + z.w - 3) * U - w : (z.x + 3) * U, y = (z.y + 3) * U;
   ctx.fillStyle = 'rgba(15,12,28,0.55)';
   roundRect(x, y, w, h, h / 2);
   ctx.fill();
@@ -7098,18 +7330,29 @@ function drawNameplate(d) {
   ctx.textBaseline = 'top';
   ctx.font = `700 ${fontName}px ${FONT}`;
   const name = ellipsize(displayName(s) + (noteOf(s.id).memo ? ' 📝' : ''), maxW);   // 📝 = 메모 있음
-  ctx.fillStyle = 'rgba(0,0,0,0.6)';
-  ctx.fillText(name, cx + 1, y + 1);
-  ctx.fillStyle = s.act === 'away' ? '#8d87a6' : '#ffffff';
+  const mark = markOf(s);
+  if (mark) {
+    const w = ctx.measureText(name).width + 10;
+    ctx.fillStyle = mark === 'wait' ? '#c8362c' : '#ffcf4a';
+    roundRect(cx - w / 2, y - 3, w, fontName + 5, 4);
+    ctx.fill();
+  }
+  if (mark !== 'review') {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillText(name, cx + 1, y + 1);
+  }
+  ctx.fillStyle = mark === 'review' ? '#3a2a00' : s.act === 'away' ? '#8d87a6' : '#ffffff';
   ctx.fillText(name, cx, y);
 
   ctx.font = `500 ${fontSmall}px ${FONT}`;
   const dur = s.since ? ' · ' + fmtDur(now() - s.since) : '';
-  const status = ellipsize(a.label + dur, maxW);
+  const prog = progressOf(s);
+  const label = mark === 'review' ? REVIEW_LABEL : d.pos?.where === 'lounge' ? T('휴게실', 'In the lounge') : d.pos?.where === 'meeting' ? T('회의 중', 'In a meeting') : a.label;
+  const status = ellipsize(label + (prog && mark !== 'review' && U >= 2 ? ` ${prog.done}/${prog.total}` : '') + dur, maxW);
   const y2 = y + fontName + 3;
   ctx.fillStyle = 'rgba(0,0,0,0.6)';
   ctx.fillText(status, cx + 1, y2 + 1);
-  ctx.fillStyle = a.tone;
+  ctx.fillStyle = mark === 'review' ? '#ffd84d' : a.tone;
   ctx.fillText(status, cx, y2);
 }
 
@@ -7237,6 +7480,7 @@ function drawSelection(d, selected) {
 }
 
 function headAnchor(d, pose) {
+  if (d.pos) return { x: d.pos.x + 5, y: d.pos.y - 3 };
   if (pose === 'sleep') return { x: d.x + 22, y: d.y + 26 };
   if (pose === 'raise') return { x: d.x + 16, y: d.y + 15 };
   if (pose === 'read') return { x: d.x + 18, y: d.y + 19 };
@@ -7252,7 +7496,16 @@ function drawDeskBubble(d, t) {
     return;
   }
   if (a.bubble === 'none') return;
-  if (a.bubble === 'zzz') {
+  if (d.pos?.where === 'meeting' && !d.pos.walk && !isWaiting(s)) {   // 회의: 맡긴 직원과 인턴이 실제로 하는 일을 번갈아 말한다
+    const interns = (s.interns || []).slice(0, 3);
+    const turn = Math.floor(t / 3500) % (interns.length + 1);
+    const it = interns[turn - 1];
+    const p = it ? internPos(d, turn - 1) : null;
+    drawBubble(p ? (p.x + 5) * U : cx, p ? (p.y - 7) * U : ay, it ? `${it.icon} ${it.text}` : `${s.icon} ${s.text}`, BUBBLE.normal, t, CELL_W * U * 1.5);
+    return;
+  }
+  const review = needsReview(s);
+  if (a.bubble === 'zzz' && !review) {
     // 컴퓨터 책상에 앉아 있을 때는 zzz 생각 말풍선과 부유 애니메이션 동시 표시
     drawBubble(cx, ay, `${s.icon} ${s.text}`, BUBBLE.thought, t, CELL_W * U - 6);
     drawZzz(cx, ay, t);
@@ -7265,6 +7518,9 @@ function drawDeskBubble(d, t) {
     text = `💡 ${currentDevMeme}`;
   } else if (a.bubble === 'thought') {
     text += '.'.repeat(1 + tick(t, 450, 3));
+  } else if (review && now() - s.done >= 8000) {   // 마친 직후 8초는 아래의 보고 말풍선
+    drawBubble(cx, ay, '📋 ' + REVIEW_LABEL, BUBBLE.review, t, CELL_W * U - 6);
+    return;
   } else if (s.act === 'idle') {
     // 대기/완료 상태:
     // 1) 직전 보고 내용이 있으면 8초 동안만 말풍선을 띄워 사용자에게 전달
@@ -7274,13 +7530,18 @@ function drawDeskBubble(d, t) {
     if (hasCustomMsg && elapsed < 8000) {
       text = `${s.icon} ${s.text}`;
     } else {
-      if (s.ctx && (s.ctx / MAX_CTX_TOKENS) >= 0.85) {
+      if (s.ctx && (s.ctx / ctxLimit(s)) >= 0.85) {
         const cCycle = ((t + hash(s.id) * 311) % 18000) / 1000;
         if (cCycle < 6) {
           text = T('💭 😵 뇌 용량 포화! /compact 필요', '💭 😵 Context full! /compact needed');
           drawBubble(cx, ay, text, BUBBLE.thought, t, CELL_W * U - 6);
           return;
         }
+      }
+      const line = meetingLineOf(s, t);
+      if (line) {
+        drawBubble(cx, ay, line, BUBBLE.normal, t, CELL_W * U - 6);
+        return;
       }
       const hashVal = hash(s.id);
       const cycle = ((t + hashVal * 251) % 30000) / 1000;
@@ -7441,7 +7702,8 @@ function drawInternChips(d) {
   ctx.textBaseline = 'middle';
   ctx.font = `${fontSmall}px ${FONT}`;
   interns.slice(0, 3).forEach((it, i) => {
-    const cx = (internX(d, i) + 5) * U, cy = (d.y + 29) * U;
+    const p = internPos(d, i);
+    const cx = (p.x + 5) * U, cy = (p.y - 4) * U;
     const r = fontSmall * 0.75;
     ctx.fillStyle = it.act === 'idle' ? '#dff5d8' : '#ffffff';
     ctx.strokeStyle = '#2a2440';
@@ -7459,7 +7721,7 @@ function drawInternChips(d) {
   });
   if (interns.length > 3) {
     ctx.fillStyle = '#f1ecff';
-    ctx.fillText(`+${interns.length - 3}`, (internX(d, 3) + 6) * U, (d.y + 40) * U);
+    ctx.fillText(`+${interns.length - 3}`, (internPos(d, 3).x + 6) * U, (internPos(d, 3).y + 7) * U);
   }
 }
 
@@ -7483,6 +7745,7 @@ requestAnimationFrame(frame);
 
   ensureLayout();
   syncDesks();
+  updatePlaces(ts);
 
   curFurnitureBoxes = [];
   drawFloor();
@@ -7505,14 +7768,16 @@ requestAnimationFrame(frame);
   if (isFurniturePlaced('cat_litter_box')) drawCatLitterBox(logicalW - 24, WALL_H + 50, ts);
 
   // 🤝 전략 회의 테이블: 2개 이상 세션이 있을 때 렌더링 (고양이 가구들과 겹치지 않도록 하단 영역 분리)
-  if (data.sessions && data.sessions.length >= 2) {
+  if (!rooms && data.sessions && data.sessions.length >= 2) {
     const meetX = Math.max(36, logicalW - 58);
     const meetY = WALL_H + 68;
     drawMeetingTable(meetX, meetY, ts);
   }
 
   for (const z of zones) drawZone(z);
+  drawRooms(ts);
   for (const d of desks) drawDesk(d, ts);
+  drawRoomPeople(ts);
 
   updateAndDrawOfficeCats(ts);
 
@@ -7591,8 +7856,14 @@ function refreshHud() {
     if (s.act === 'away') away++;
     else if (a.wait) wait++;
     else if (a.busy) busy++;
-    else rest++;
+    else if (!needsReview(s)) rest++;
   }
+  const review = data.sessions.filter(needsReview).length;
+  const boxCount = $('hudBoxCount');
+  boxCount.textContent = wait + review;
+  btnBox.classList.toggle('wait', wait > 0);
+  btnBox.classList.toggle('review', !wait && review > 0);
+  boxCount.hidden = !(wait + review);
   const parts = [T(`👥 ${data.sessions.length - away}명`, `👥 ${data.sessions.length - away}`)];
   if (REMOTE) {
     parts.unshift(remoteLabel());   // 휴대폰 보기: PC와 이어져 있는지 맨 앞에
@@ -7601,6 +7872,7 @@ function refreshHud() {
   }
   if (busy) parts.push(T(`💻 작업 ${busy}`, `💻 Working ${busy}`));
   if (wait) parts.push(T(`✋ 확인 필요 ${wait}`, `✋ Needs you ${wait}`));
+  if (review) parts.push(T(`📋 결재 대기 ${review}`, `📋 To review ${review}`));
   if (rest) parts.push(T(`☕ 휴식 ${rest}`, `☕ Resting ${rest}`));
   if (away) parts.push(T(`🚪 퇴근 ${away}`, `🚪 Gone home ${away}`));
   // 숫자는 숨긴 직원까지 센다(숨긴 직원이 승인을 기다려도 ✋ 개수·창 제목으로는 알 수 있게)
@@ -9184,14 +9456,19 @@ function drawMeetingTable(x, y, t) {
 let lastCollabTs = 0;
 let activeCollab = null;
 
-function drawMeetingBubbles(t) {
+/** 22초마다 회의 대사를 하나 고른다. 그리는 것은 책상 말풍선(drawDeskBubble)이 한다 — 같은 자리에 두 말풍선이 겹치지 않게. */
+function updateMeetingChat(t) {
   const active = (data.sessions || []).filter((s) => s.act !== 'away');
   if (active.length < 2) return;
 
   if (t - lastCollabTs > 22000) {
     lastCollabTs = t;
-    const s1 = active[0];
-    const s2 = active[1];
+    markQuest('meeting_master');
+    activeCollab = null;
+    if (rooms) return;   // 회의실이 있으면 실제로 맡긴 일만 말풍선으로(drawDeskBubble)
+    // 쉬는 직원끼리만 — 일하는 중이거나 답을 기다리는 직원의 말풍선은 가리지 않는다
+    const [s1, s2] = desks.map((d) => d.s).filter((s) => s.act === 'idle');
+    if (!s2) return;
     const dialogues = [
       { a: T("백엔드 API 규격 배포 완료했습니다! 🚀", "Backend API schema v2 deployed! 🚀"), b: T("확인 완료! 프론트엔드 연동 시작합니다 💻", "Got it! Starting frontend integration 💻") },
       { a: T("핵심 로직 단위 테스트 작성 완료! ✅", "Unit tests for core logic done! ✅"), b: T("CI 파이프라인 자동 빌드 통과 확인! 🧪", "CI pipeline build passed! 🧪") },
@@ -9202,23 +9479,16 @@ function drawMeetingBubbles(t) {
       { a: T("AI가 짠 코드 리뷰 중인데 감탄만 나옵니다 🤖", "Reviewing code written by AI, mind blown 🤖"), b: T("인간 개발자의 자리가 위태롭습니다... ☕", "Our developer jobs are on the line... ☕") }
     ];
     const d = dialogues[Math.floor(Math.random() * dialogues.length)];
-    activeCollab = { s1, s2, textA: d.a, textB: d.b, start: t };
-    markQuest('meeting_master');
+    activeCollab = { a: s1.id, b: s2.id, textA: d.a, textB: d.b, start: t };
   }
+}
 
-  if (activeCollab && t - activeCollab.start < 8000) {
-    const elapsed = t - activeCollab.start;
-    const d1 = desks.find((d) => d.s.id === activeCollab.s1.id);
-    const d2 = desks.find((d) => d.s.id === activeCollab.s2.id);
-
-    if (elapsed < 4000 && d1) {
-      const h1 = headAnchor(d1, 'idle');
-      drawBubbleAt(ctx, h1.x * U, h1.y * U, activeCollab.textA, BUBBLE.thought);
-    } else if (elapsed >= 4000 && d2) {
-      const h2 = headAnchor(d2, 'idle');
-      drawBubbleAt(ctx, h2.x * U, h2.y * U, activeCollab.textB, BUBBLE.normal);
-    }
-  }
+/** 지금 이 직원이 할 회의 대사(앞 4초는 첫 사람, 뒤 4초는 둘째 사람). 없으면 null. */
+function meetingLineOf(s, t) {
+  const elapsed = activeCollab ? t - activeCollab.start : Infinity;
+  if (elapsed < 4000) return s.id === activeCollab.a ? activeCollab.textA : null;
+  if (elapsed < 8000) return s.id === activeCollab.b ? activeCollab.textB : null;
+  return null;
 }
 
 // 📢 브로드캐스트 모달
@@ -9546,6 +9816,7 @@ function makePetAsk(sid, a) {
 function answerPetAsk(sid, id, allow, why, isQuestion = false) {
   petAnswered.set(id, Date.now());
   answered.set(id, Date.now());
+  if (allow !== null) askSent.set(sid, Date.now());
   const text = (why || '').trim().slice(0, 1000);
   const doneMsg = allow === true
     ? (isQuestion && text ? T(`💬 "${text.slice(0, 22)}" 답을 보냈어요`, `💬 Answered "${text.slice(0, 22)}"`) : T('👍 승인을 보냈어요', '👍 Approval sent'))
@@ -9561,6 +9832,7 @@ function answerPetAsk(sid, id, allow, why, isQuestion = false) {
     remoteNote = { sid, at: Date.now(), text: doneMsg };
     renderPet();
     if (selectedId) renderPanel();
+    renderInbox();
     return;
   }
   send({ cmd: 'pet-decide', id, allow, text: allow === true && !isQuestion ? '' : text });
@@ -9569,6 +9841,7 @@ function answerPetAsk(sid, id, allow, why, isQuestion = false) {
   remoteNote = { sid, at: Date.now(), text: doneMsg };
   renderPet();
   if (selectedId) renderPanel();
+  renderInbox();
 }
 
 function wakeTerminal(sid, text) {
@@ -10710,14 +10983,16 @@ function renderCleanOffice() {
     if (s.act === 'away') away++;
     else if (a.wait) wait++;
     else if (a.busy) busy++;
-    else rest++;
+    else if (!needsReview(s)) rest++;
   }
+  const review = (data.sessions || []).filter(needsReview).length;
 
   if (statsEl) {
     statsEl.replaceChildren(
       elem('div', 'ocv-stat-pill', T(`총 세션 ${(data.sessions || []).length}개`, `Total ${(data.sessions || []).length} sessions`)),
       elem('div', `ocv-stat-pill ${busy > 0 ? 'busy' : ''}`, T(`⚡ 작업 중 ${busy}`, `⚡ Busy ${busy}`)),
-      elem('div', `ocv-stat-pill ${wait > 0 ? 'wait' : ''}`, T(`✋ 확인 대기 ${wait}`, `✋ Waiting ${wait}`)),
+      elem('div', `ocv-stat-pill ${wait > 0 ? 'wait' : ''}`, T(`✋ 확인 필요 ${wait}`, `✋ Needs you ${wait}`)),
+      elem('div', `ocv-stat-pill ${review > 0 ? 'review' : ''}`, T(`📋 결재 대기 ${review}`, `📋 To review ${review}`)),
       elem('div', 'ocv-stat-pill', T(`💤 대기 ${rest}`, `💤 Idle ${rest}`))
     );
   }
@@ -10762,7 +11037,10 @@ function renderCleanOffice() {
       const emp = elem('div', 'ocv-card-emp');
       const a = actOf(s);
       let statusClass = 'rest';
-      if (s.act === 'away') statusClass = 'away';
+      const mark = markOf(s);
+      if (mark) card.classList.add(mark);
+      if (mark === 'review') statusClass = 'review';
+      else if (s.act === 'away') statusClass = 'away';
       else if (a.wait) statusClass = 'wait';
       else if (a.busy) statusClass = 'busy';
 
@@ -10770,7 +11048,7 @@ function renderCleanOffice() {
       const name = elem('span', 'ocv-emp-name', displayName(s));
       emp.append(dot, name);
 
-      const badge = elem('span', `ocv-badge ${statusClass}`, a.label);
+      const badge = elem('span', `ocv-badge ${statusClass}`, mark === 'review' ? REVIEW_LABEL : a.label);
       top.append(emp, badge);
 
       const promptText = s.lastPrompt || s.text || T('대기 중', 'Standing by');
@@ -10778,6 +11056,8 @@ function renderCleanOffice() {
       promptEl.title = promptText;
 
       const meta = elem('div', 'ocv-card-meta');
+      const prog = progressOf(s);
+      if (prog) meta.append(progressBar(prog));
       if (s.branch) {
         meta.append(elem('span', '', `🌿 ${s.branch}`));
       }
@@ -10815,6 +11095,143 @@ function renderCleanOffice() {
 
   container.replaceChildren(...sections);
 }
+
+/** 목록·카드용 진행 막대. */
+function progressBar(p) {
+  const el = elem('span', 'pbar-mini' + (p.done >= p.total ? ' full' : ''));
+  const track = elem('i', 'track'), fill = elem('i', 'fill');
+  fill.style.width = Math.round(100 * p.done / p.total) + '%';
+  track.append(fill);
+  el.append(track, elem('span', '', p.text));
+  return el;
+}
+
+// ───────────────────────────── 📋 결재함: 나를 기다리는 직원 ─────────────────────────
+const inboxModalEl = $('inboxModal'), btnBox = $('btnBox');
+
+function openInbox() { inboxModalEl.hidden = false; renderInbox(); }
+function closeInbox() { inboxModalEl.hidden = true; closeQuick(); }
+
+// 줄은 직원마다 한 번만 만들어 고쳐 쓴다 — 상태는 1초에도 몇 번씩 오는데 다시 만들면 쓰던 글과 커서가 사라진다.
+const inboxRows = new Map(), inboxHeads = new Map();
+
+function makeInboxRow(sid, kind) {
+  const find = () => data.sessions.find((x) => x.id === sid);
+  const el = elem('div', `ib-row ${kind === 'review' ? 'review' : 'wait'}`);
+  const name = elem('b'), meta = elem('span', 'dim'), text = elem('p', 'ib-text'), asksEl = elem('div', 'ib-asks'), prog = elem('span'), note = elem('span', 'ib-note dim');
+  const head = elem('div', 'ib-head'), foot = elem('div', 'ib-foot'), say = elem('div', 'ib-say');
+  head.append(name, meta);
+
+  const input = elem('input', 'field');
+  input.type = 'text'; input.maxLength = 1000; input.autocomplete = 'off';
+  input.placeholder = kind === 'fail' ? T('다시 시킬 일 (Enter 보내기)', 'What to do now (Enter to send)') : T('다음 지시 (Enter 보내기)', 'Next instruction (Enter to send)');
+  const quick = elem('button', 'mini', '⭐'), go = elem('button', 'mini go', T('보내기', 'Send'));
+  quick.title = T('자주 쓰는 지시', 'Saved instructions');
+  const tell = async (msg) => {
+    if (!msg) return;
+    go.disabled = true;
+    const ok = await sayTo(sid, msg);
+    go.disabled = false;
+    const s = find();
+    if (s && remoteNote?.sid === sid) showToast(`${displayName(s)} — ${remoteNote.text}`);
+    if (!ok) return;   // 못 보냈으면 쓴 글을 남긴다
+    if (input.value.trim() === msg) input.value = '';
+    say.hidden = true;
+    if (s && (DEMO || isVirtualSession(s) || remoteOf(sid)?.listen)) markSeen(s);   // 바로 전해졌으면 확인한 것(맡아 두기만 했으면 줄을 남긴다)
+    renderInbox();
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); tell(input.value.trim()); } });
+  go.addEventListener('click', () => tell(input.value.trim()));
+  quick.addEventListener('click', () => toggleQuick(quick, input, tell));
+  say.append(input, quick, go);
+  say.hidden = true;
+
+  const button = (label, cls, run) => { const x = elem('button', 'mini' + cls, label); x.addEventListener('click', run); return x; };
+  const sayBtn = button(T('지시하기', 'Instruct'), '', () => { say.hidden = !say.hidden; closeQuick(); if (!say.hidden) input.focus(); });
+  const jump = button(T('⚡ 콘솔 점프', '⚡ Console Jump'), '', () => { const s = find(); if (s) jumpToConsole(sid, s); });
+  const open = button(kind === 'review' ? T('대화 보기', 'Open chat') : T('직원 보기', 'View'), ' go', () => { closeInbox(); selectSession(sid); if (kind === 'review') openChat(sid); });
+  const handBtn = button(T('넘기기', 'Hand off'), '', () => openHandoff(sid));
+  handBtn.title = HAND_TIP;
+  foot.append(prog, note, elem('span', 'sp'));
+  if (kind === 'review') foot.append(button(T('확인', 'Done'), '', () => markSeen(find())));
+  else foot.append(jump);
+  if (kind !== 'wait') foot.append(sayBtn, handBtn);
+  foot.append(open);
+  el.append(head, text, asksEl, say, foot);
+
+  const askMap = new Map();
+  let progText = null;
+  return { el, update(s) {
+    const at = kind === 'review' ? s.done : s.since;
+    name.textContent = displayName(s);
+    meta.textContent = `${teamLabel(s.team)}${at ? ' · ' + fmtAgo(now() - at) : ''}`;
+    text.textContent = (kind === 'review' ? s.reply || s.prompt || s.text : s.text) || '';
+
+    // 승인·질문 칸(상세 창과 같은 것)
+    const asks = kind === 'wait' ? activeAsksOf(s) : [], keep = new Set(asks.map((a) => a.id));
+    for (const [id, x] of askMap) if (!keep.has(id)) { x.remove(); askMap.delete(id); }
+    for (const a of asks) {
+      let x = askMap.get(a.id);
+      if (!x) { x = makeAsk(sid, a); askMap.set(a.id, x); asksEl.append(x); }
+      x.querySelector('.age').textContent = ' · ' + fmtAgo(now() - a.t);
+      for (const b of x.querySelectorAll('button')) b.disabled = answered.has(a.id);
+    }
+    const sent = kind === 'wait' && Date.now() - (askSent.get(sid) || 0) < 15000;   // 방금 답했다 — 곧 다시 일하기 시작한다
+    text.hidden = asks.length > 0;
+    jump.hidden = REMOTE || asks.length > 0 || sent;   // 여기서 답할 수 없는 것만 그 창으로
+    const r = remoteOf(sid);
+    note.textContent = kind !== 'wait' && r?.said?.state === 'queued' && !r.listen && !isVirtualSession(s) ? T('⏳ 지시를 맡아 뒀어요 — 그 창에서 한 번 답을 마치면 전해요', '⏳ Instruction held — delivered after the next answer in its window')
+      : kind !== 'wait' || asks.length ? '' : sent ? T('답을 보냈어요', 'Answer sent') : (REMOTE ? T('PC에서 답해 주세요', 'Answer on the PC') : T('그 창에서 답해 주세요', 'Answer in its window'));
+
+    const can = canSay(s);
+    sayBtn.hidden = !can;
+    handBtn.hidden = !canHandOff(sid);
+    if (!can) say.hidden = true;
+
+    const p = progressOf(s), t = p ? p.text : '';
+    if (t !== progText) { progText = t; prog.replaceChildren(...(p ? [progressBar(p)] : [])); }
+  } };
+}
+
+function renderInbox() {
+  if (inboxModalEl.hidden) return;
+  const byOld = (key) => (a, b) => (key(a) || 0) - (key(b) || 0);   // 오래 기다린 직원부터
+  const groups = [
+    ['fail', T('⚠️ 오류로 멈췄어요', '⚠️ Stopped by an error'), data.sessions.filter((s) => s.act === 'failed').sort(byOld((s) => s.since))],
+    ['wait', T('✋ 지금 답을 기다려요', '✋ Waiting for you'), data.sessions.filter((s) => isWaiting(s) && s.act !== 'failed').sort(byOld((s) => s.since))],
+    ['review', T('📋 마친 일 — 결재 대기', '📋 Finished — to review'), data.sessions.filter(needsReview).sort(byOld((s) => s.done))],
+  ];
+  $('ibAll').hidden = groups[2][2].length === 0;
+  const want = [], keys = new Set();
+  for (const [kind, title, list] of groups) {
+    if (!list.length) continue;
+    let h = inboxHeads.get(kind);
+    if (!h) inboxHeads.set(kind, h = elem('h3', kind === 'review' ? 'review' : 'wait'));
+    if (h.dataset.n !== String(list.length)) { h.dataset.n = list.length; setPixelContent(h, `${title} ${list.length}`); }
+    want.push(h);
+    for (const s of list) {
+      const key = `${kind}:${s.id}`;
+      let row = inboxRows.get(key);
+      if (!row) inboxRows.set(key, row = makeInboxRow(s.id, kind));
+      row.update(s);
+      keys.add(key);
+      want.push(row.el);
+    }
+  }
+  for (const k of inboxRows.keys()) if (!keys.has(k)) inboxRows.delete(k);
+  if (!want.length) want.push(elem('div', 'ib-empty', T('기다리는 직원이 없어요 ☕', 'Nobody is waiting for you ☕')));
+
+  // 자리가 바뀐 것만 옮긴다(글을 쓰는 칸이 든 줄을 옮기면 커서가 풀린다)
+  const body = $('ibBody'), keep = new Set(want);
+  for (const x of [...body.children]) if (!keep.has(x)) x.remove();
+  let at = body.firstElementChild;
+  for (const x of want) { if (x === at) at = at.nextElementSibling; else body.insertBefore(x, at); }
+  if (quickFor && !quickFor.btn.isConnected) closeQuick();
+}
+btnBox.addEventListener('click', () => (inboxModalEl.hidden ? openInbox() : closeInbox()));
+$('ibClose').addEventListener('click', closeInbox);
+$('ibAll').addEventListener('click', () => markSeen(...data.sessions));
+inboxModalEl.addEventListener('click', (e) => { if (e.target === inboxModalEl) closeInbox(); });
 
 // ⚡ 원클릭 터미널/콘솔 창 점프
 function jumpToConsole(sid, s) {
@@ -12961,8 +13378,7 @@ function sendPetSay() {
   send({ cmd: 'pet-say', sid: s.id, text: text.slice(0, 1000) });
   recordDailyQuestProgress('daily_prompt', 1);
   playRetroSound('send');
-  const isVirtualAi = s && (s.isVirtual || s.id?.startsWith('mcp_') || (s.entry && s.entry !== 'cli' && s.entry !== 'terminal'));
-  if (isVirtualAi) {
+  if (isVirtualSession(s)) {
     s.text = text.slice(0, 100);
     s.lastSay = { text, t: Date.now() };
     if (remoteState && remoteState.s) {
@@ -13098,7 +13514,7 @@ function renderPet() {
   petEmptyEl.hidden = true;
   petStageEl.hidden = false;
   const a = actOf(s);
-  if (petStopBtn) petStopBtn.hidden = !((a.busy || a.wait) && s.act !== 'away');
+  if (petStopBtn) petStopBtn.hidden = !((a.busy || a.wait) && s.act !== 'away' && s.act !== 'failed');
   petStageEl.classList.toggle('wait', !!a.wait);
   petStageEl.classList.toggle('nobg', noBg);
   petEl.classList.toggle('nobg', noBg);
@@ -13176,7 +13592,7 @@ function renderPet() {
       }
     }
 
-    const isVirtualAi = s && (s.isVirtual || s.id?.startsWith('mcp_') || (s.entry && s.entry !== 'cli' && s.entry !== 'terminal'));
+    const isVirtualAi = isVirtualSession(s);
     const connected = DEMO || isVirtualAi || claudeConnected();
     petInputEl.disabled = !connected;
     petSendBtn.disabled = !connected;
@@ -14042,6 +14458,11 @@ const SETTINGS = [
         desc: T('화면에 맞춘 크기에서 작게·크게 바꿉니다. 크게 하면 넘치는 만큼 아래로 스크롤합니다.', 'Smaller or larger than fit-to-window. When larger, scroll down for the rest.'),
         options: [[-2, T('더 작게', 'Smallest')], [-1, T('작게', 'Smaller')], [0, T('맞춤', 'Fit')], [1, T('크게', 'Larger')], [2, T('더 크게', 'Largest')]],
         get: () => zoom, set: (v) => { setOfficeZoom(v); } },
+      { type: 'toggle', name: T('휴게실 · 회의실', 'Lounge & meeting room'),
+        shown: () => getAppMode() !== 'office',
+        desc: T('1분 넘게 쉬는 직원은 휴게실로, 인턴에게 일을 맡긴 직원은 회의실로 걸어갑니다. 직원이 많아 자리가 모자라면 방을 숨깁니다.',
+          'Employees idle for over a minute walk to the lounge, and those with interns at work walk to the meeting room. Hidden when there is no space.'),
+        get: roomsOn, set: (v) => { store.set('rooms', v); } },
       { type: 'choice', name: T('사무실 조명 (낮/밤)', 'Office Lighting'),
         shown: () => getAppMode() !== 'office',
         desc: T('실제 시간 연동 또는 원하는 감성의 오피스 조명 분위기를 선택합니다.', 'Choose ambient lighting mode (Auto synced with PC clock, day, dusk, night shift).'),
@@ -14304,8 +14725,8 @@ All current session employee genders and looks will be reset.`
     tab: 'notify', title: T('PC 알림 & 효과음', 'PC Notifications & Sound'),
     items: [
       { type: 'toggle', name: T('✋ 기다릴 때 알림', '✋ Notify when waiting'), pcOnly: true,
-        desc: T('직원이 승인이나 질문을 기다리기 시작하면 Windows 알림을 띄웁니다. 이 창을 보고 있을 때는 띄우지 않고, 알림을 누르면 해당 직원이 바로 열립니다.',
-          "Shows a Windows notification when an employee starts waiting for an approval or an answer. Not while you're looking at the window; clicking it opens that employee."),
+        desc: T('직원이 승인이나 질문을 기다리기 시작하거나 오류로 멈추면 Windows 알림을 띄웁니다. 이 창을 보고 있을 때는 띄우지 않고, 알림을 누르면 해당 직원이 바로 열립니다.',
+          "Shows a Windows notification when an employee starts waiting for an approval or an answer, or stops with an error. Not while you're looking at the window; clicking it opens that employee."),
         get: () => !!appSettings?.notifyWaiting, set: (v) => setAppSetting('notifyWaiting', v), enabled: appReady },
       { type: 'toggle', name: T('오래 걸린 일이 끝나면 알림', 'Notify when a long task ends'), pcOnly: true,
         desc: () => T(`${doneLabel()} 넘게 일하던 직원이 응답을 마치고 쉬기 시작하면 알립니다.`, `Notifies when an employee who worked over ${doneLabel()} finishes and starts resting.`),
@@ -14313,6 +14734,18 @@ All current session employee genders and looks will be reset.`
       { type: 'choice', name: T('오래 걸린 일 기준', 'What counts as long'), pcOnly: true, shown: () => !!appSettings?.notifyDone,
         desc: T('지시를 받은 뒤 응답을 마칠 때까지 이 시간 이상 걸렸을 때만 완료 알림을 띄웁니다.', 'Only notifies when a task took at least this long from prompt to finish.'),
         options: DONE_CHOICES, get: () => appSettings?.notifyDoneMinutes, set: (v) => setAppSetting('notifyDoneMinutes', v) },
+      { type: 'toggle', name: T('오래 기다리면 다시 알림', 'Remind me again'), pcOnly: true, shown: () => !!appSettings?.notifyWaiting,
+        desc: () => T(`승인·질문·오류를 ${appSettings?.notifyAgainMinutes ?? 10}분 넘게 그대로 두면 다시 알립니다(최대 3번).`,
+          `Notifies again when an approval, question or error is left for over ${appSettings?.notifyAgainMinutes ?? 10} minutes (up to 3 times).`),
+        get: () => !!appSettings?.notifyAgain, set: (v) => setAppSetting('notifyAgain', v), enabled: appReady },
+      { type: 'toggle', name: T('마친 일도 다시 알림', 'Remind me about finished work'), pcOnly: true,
+        desc: T('마친 일을 결재함에서 확인하지 않고 두면 한 번 알립니다. 다른 창에서 답을 읽고 넘어가는 일이 많으면 꺼 두세요.',
+          'Notifies once when finished work is left unreviewed in the inbox. Keep it off if you usually read answers in another window.'),
+        get: () => !!appSettings?.notifyAgainDone, set: (v) => setAppSetting('notifyAgainDone', v), enabled: appReady },
+      { type: 'choice', name: T('다시 알리는 간격', 'Reminder interval'), pcOnly: true,
+        shown: () => (!!appSettings?.notifyWaiting && !!appSettings?.notifyAgain) || !!appSettings?.notifyAgainDone,
+        desc: T('이 시간 넘게 그대로 두면 다시 알립니다.', 'Reminds you after this long.'),
+        options: DONE_CHOICES, get: () => appSettings?.notifyAgainMinutes, set: (v) => setAppSetting('notifyAgainMinutes', v) },
       { type: 'toggle', name: T('레트로 알림음', 'Retro sound'), pcOnly: true, desc: T('승인 요청이나 작업 완료 시 귀여운 8비트 차임벨을 재생합니다.', 'Plays a cute 8-bit retro chime on approvals and completions.'),
         get: () => !!appSettings?.notifySound, set: (v) => setAppSetting('notifySound', v), enabled: appReady },
       { type: 'action', name: T('효과음 미리듣기', 'Preview sound'), pcOnly: true, shown: () => !!appSettings?.notifySound,
@@ -15733,7 +16166,8 @@ canvas.addEventListener('touchend', (e) => {
 
 function hitTest(px, py) {
   const lx = px / U, ly = py / U;
-  return desks.find((d) => lx >= d.x && lx < d.x + CELL_W && ly >= d.y && ly < d.y + CELL_H) || null;
+  const out = desks.find((d) => d.pos && lx >= d.pos.x - 3 && lx < d.pos.x + 14 && ly >= d.pos.y - 3 && ly < d.pos.y + 25);   // 휴게실·회의실에 있는 직원
+  return out || desks.find((d) => lx >= d.x && lx < d.x + CELL_W && ly >= d.y && ly < d.y + CELL_H) || null;
 }
 
 function hitWhiteboard(px, py) {
@@ -15912,6 +16346,7 @@ if (hudSearchEl) {
       e.preventDefault();
       const first = visibleSessions()[0];
       if (first) selectSession(first.id);
+      else if (!REMOTE && hudSearchEl.value.trim()) { const q = hudSearchEl.value.trim(); setSearchOpen(false, true); openFind(q); }   // 그런 직원이 없으면 대화에서
     }
   });
 }
@@ -15926,6 +16361,12 @@ document.addEventListener('keydown', (e) => {
     if (petModeMenuEl && !petModeMenuEl.hidden) { closePetModeMenu(); return; }
     if (msModal && !msModal.hidden) { msModal.hidden = true; return; }
     if (connectGuideEl && !connectGuideEl.hidden) { closeConnectGuide(); return; }
+    if (quickFor) { closeQuick(); return; }
+    if (!handModalEl.hidden) { closeHandoff(); return; }
+    if (!hireModalEl.hidden) { closeHire(); return; }
+    if (!chatModalEl.hidden) { closeChat(); return; }
+    if (!findModalEl.hidden) { closeFind(); return; }
+    if (!inboxModalEl.hidden) { closeInbox(); return; }
     if (whiteboardModalEl && !whiteboardModalEl.hidden) { closeWhiteboardModal(); return; }
     if (achieveModalEl && !achieveModalEl.hidden) { closeAchieveModal(); return; }
     if (WIDGET_WINDOW) return;
@@ -15989,6 +16430,15 @@ document.addEventListener('keydown', (e) => {
   } else if (k === 'r') {
     e.preventDefault();
     btnToday.click();
+  } else if (k === 'i') {
+    e.preventDefault();
+    btnBox.click();
+  } else if (k === 'f' && !REMOTE) {
+    e.preventDefault();
+    openFind();
+  } else if (k === 'c' && selectedId && selectedId !== REPORT_ID) {
+    e.preventDefault();
+    openChat(selectedId);
   } else if (k === 'a') {
     e.preventDefault();
     if (appMode !== 'office' && btnAchieve) btnAchieve.click();
@@ -16137,14 +16587,30 @@ function fmtUsd(v) {
   return '$' + v.toFixed(1);
 }
 
-const MAX_CTX_TOKENS = 200000;
+// 대화 문맥이 "다 찼다"의 기준 — Claude Code 가 대화를 저절로 압축하는 크기.
+// 100만 모델(Fable 전부, Opus 4.7·Sonnet 5·Haiku 5.5 부터)은 기본이 40만이고(실제 압축은 약 36.7만), 나머지는 20만.
+// 기록 파일에는 설정값이 없어, 기준을 이미 넘었으면 사용자가 창을 늘린 것으로 보고 100만으로 잡는다.
+const CTX_SMALL = 200000, CTX_LARGE = 400000, CTX_FULL = 1000000;
+const CTX_LARGE_FROM = { fable: 0, opus: 407, sonnet: 500, haiku: 505 };   // 계열별 첫 버전(주*100+부)
+const ctxBaseOf = new Map();
+function ctxLimit(s) {
+  const model = String(s?.model || '').toLowerCase();
+  let base = ctxBaseOf.get(model);
+  if (!base) {
+    const m = model.match(/claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/);
+    base = m && Number(m[2]) * 100 + Number(m[3] || 0) >= (CTX_LARGE_FROM[m[1]] ?? 500) ? CTX_LARGE : CTX_SMALL;
+    ctxBaseOf.set(model, base);
+  }
+  return (s?.ctx || 0) > base ? CTX_FULL : base;
+}
+const fmtLimit = (n) => (n >= 1e6 ? '1M' : fmtTok(n));
 
-function makeCtxBox(ctx) {
+function makeCtxBox(ctx, limit) {
   if (!ctx || ctx <= 0) return null;
-  const pct = Math.min(100, Math.round((ctx / MAX_CTX_TOKENS) * 100));
+  const pct = Math.min(100, Math.round((ctx / limit) * 100));
   const wrap = elem('div', 'ctx-wrap');
   const warnHint = pct >= 80 ? T(' · /compact 권장', ' · /compact recommended') : '';
-  wrap.append(elem('div', '', T(`📐 대화 문맥 ${fmtTok(ctx)} / 200K (${pct}%)${warnHint}`, `📐 Context ${fmtTok(ctx)} / 200K (${pct}%)${warnHint}`)));
+  wrap.append(elem('div', '', T(`📐 대화 문맥 ${fmtTok(ctx)} / ${fmtLimit(limit)} (${pct}%)${warnHint}`, `📐 Context ${fmtTok(ctx)} / ${fmtLimit(limit)} (${pct}%)${warnHint}`)));
   const bar = elem('div', 'ctx-bar' + (pct >= 80 ? ' high' : pct >= 60 ? ' warn' : ''));
   const fill = elem('i');
   fill.style.width = `${pct}%`;
@@ -16165,8 +16631,9 @@ function renderContextMeter(s) {
   el.replaceChildren();
 
   const tokens = s.ctx || 0;
-  const pct = Math.min(100, Math.round((tokens / MAX_CTX_TOKENS) * 100));
-  const remain = Math.max(0, MAX_CTX_TOKENS - tokens);
+  const limit = ctxLimit(s);
+  const pct = Math.min(100, Math.round((tokens / limit) * 100));
+  const remain = Math.max(0, limit - tokens);
 
   let level = 'ok';
   let badgeText = T('✨ 쾌적한 상태', '✨ Optimal');
@@ -16187,7 +16654,7 @@ function renderContextMeter(s) {
 
   const head = elem('div', 'ctx-meter-head');
   const title = elem('span', 'ctx-meter-title', T('🧠 대화 기억량 (Context Window)', '🧠 Context Window'));
-  const val = elem('span', 'ctx-meter-val', `${fmtTok(tokens)} / 200K (${pct}%)`);
+  const val = elem('span', 'ctx-meter-val', `${fmtTok(tokens)} / ${fmtLimit(limit)} (${pct}%)`);
   head.append(title, val);
 
   const track = elem('div', 'ctx-meter-track');
@@ -16216,7 +16683,7 @@ function renderContextMeter(s) {
 
 function todayLines(t, s) {
   const lines = [];
-  const ctxBox = s ? makeCtxBox(s.ctx) : null;
+  const ctxBox = s ? makeCtxBox(s.ctx, ctxLimit(s)) : null;
   if (ctxBox) lines.push(ctxBox);
   if (!t) {
     lines.push(elem('div', 'dimline', T('오늘 기록이 없어요', 'Nothing recorded today')));
@@ -16314,7 +16781,7 @@ function renderReport() {
     fill.style.width = `${Math.round((t.work / maxWork) * 100)}%`;
     bar.append(fill);
     const tools = (t.tools || []).slice(0, 3).map((x) => `${x.n} ${x.c}`).join(' · ');
-    const ctxPct = s.ctx ? ` · ${T('문맥', 'ctx')} ${Math.min(100, Math.round((s.ctx / MAX_CTX_TOKENS) * 100))}%` : '';
+    const ctxPct = s.ctx ? ` · ${T('문맥', 'ctx')} ${Math.min(100, Math.round((s.ctx / ctxLimit(s)) * 100))}%` : '';
     row.append(h, bar, elem('div', 'rd', T(`지시 ${t.prompts}번 · 토큰 ${fmtTok(tokIn(t))}/${fmtTok(t.out)}${ctxPct}`,
       `${t.prompts} prompts · tokens ${fmtTok(tokIn(t))}/${fmtTok(t.out)}${ctxPct}`) + (tools ? ' · ' + tools : '')));
     row.title = T('누르면 이 직원 보기', 'Click to view this employee');
@@ -16386,7 +16853,8 @@ function renderPanel() {
   }
   renderContextMeter(s);
   const st = $('pState');
-  st.textContent = `${s.icon} ${a.label} — ${s.text}`;
+  const prog = progressOf(s);
+  st.textContent = `${s.icon} ${a.label} — ${s.text}` + (prog ? ` · ${prog.text}` : '');
   st.style.color = a.tone;
 
   let secretEl = $('pSecretAlert');
@@ -16426,7 +16894,7 @@ function renderPanel() {
     });
     if ($('pPet')) $('pPet').insertAdjacentElement('beforebegin', stopBtn);
   }
-  const isBusy = (a.busy || a.wait) && s.act !== 'away';
+  const isBusy = (a.busy || a.wait) && s.act !== 'away' && s.act !== 'failed';
   if (stopBtn) stopBtn.hidden = !isBusy;
 
   if ($('pPet')) {
@@ -16618,6 +17086,7 @@ function activeAsksOf(s) {
   });
 }
 const answered = new Map();      // 휴대폰에서 답한 승인 요청 → 누른 시각(PC에서 사라질 때까지 버튼을 잠근다)
+const askSent = new Map();        // 직원 → 승인·답을 보낸 시각(상태가 바뀔 때까지 결재함에 '보냈어요'로 — 터미널로 넘긴 것은 아님)
 const askEls = new Map();        // 승인 요청 → 그 칸(다시 그려도 거절 이유 칸에 쓰던 글이 남게)
 const rAsksEl = $('rAsks'), sayEl = $('rSay'), rVoiceBtn = $('rVoice');
 if (rVoiceBtn && sayEl) setupVoicePrompt(rVoiceBtn, sayEl);
@@ -16647,6 +17116,7 @@ function onRemote(st) {
   refreshHud();
   renderPanel();
   refreshSettings();
+  renderInbox();
   if (DEMO && petOn()) renderPet();
 }
 
@@ -16667,10 +17137,11 @@ let rCancelBtn = null, rWakeBtn = null, rGuideBtn = null;
  */
 function renderRemote(s) {
   const r = remoteOf(s.id) || {};
-  const isVirtual = s && (s.isVirtual || s.id?.startsWith('mcp_') || (s.entry && s.entry !== 'cli' && s.entry !== 'terminal'));
+  const isVirtual = isVirtualSession(s);
   const connected = DEMO || isVirtual || claudeConnected();
   // 메인 창 상세 페이지에서는 지시·승인 창을 상시 노출하여 바로 지시할 수 있게 한다
   $('pRemote').hidden = false;
+  $('pHand').hidden = !canHandOff(s.id);
   const h3 = $('pRemote').querySelector('h3');
   if (h3) h3.textContent = REMOTE ? T('📱 휴대폰 지시·승인', '📱 Instruct & approve from the phone') : T('💬 지시 · 승인', '💬 Instruct & approve');
 
@@ -16733,6 +17204,7 @@ function renderRemote(s) {
   for (const [id, at] of answered) if (Date.now() - at > 120000) answered.delete(id);
 
   // 지시 보내기: PC 본창에서는 늘 보이고, 휴대폰에서는 자리 비움이거나 PC를 아무도 안 쓸 때 보인다 (외부 AI는 항상 가능)
+  refreshSchedBtns();
   $('rSayWrap').hidden = REMOTE && !(away || idle) && !isVirtual;
   if (sayFor !== s.id) { sayFor = s.id; sayEl.value = ''; }
   $('rQuickChips')?.remove();
@@ -16794,7 +17266,9 @@ function saidText(d, working, isVirtual) {
   }
   const connected = DEMO || (typeof claudeConnected === 'function' && claudeConnected());
   return d.state === 'delivered' ? T(`✅ 지시 전달 완료 · ${when}`, `✅ Delivered · ${when}`)
-    : d.state === 'queued' ? (working || connected
+    : d.state === 'queued' ? (!working && connected
+      ? T(`⏳ 맡아 둠 · ${when} (그 창에서 한 번 답을 마치면 전달)`, `⏳ Held · ${when} (delivered after the next answer in its window)`)
+      : working
       ? T(`⏳ 대기열 등록됨 · ${when} (작업 완료 후 자동 전달)`, `⏳ Queued · ${when} (delivered after current task)`)
       : T(`⏳ 최초 1회 연결 필요 · ${when} — [🖥️ 터미널로] 클릭`, `⏳ First-time connection needed · ${when} — click [🖥️ Terminal]`))
     : T(`⚠️ 전하지 못했어요 · ${when} (PC 작업 중)`, `⚠️ Not delivered · ${when} (PC in use)`);
@@ -16887,28 +17361,41 @@ async function answerAsk(sid, id, allow, why, isQuestion = false) {
   if (!remoteKey) return;
   answered.set(id, Date.now());
   renderPanel();
+  renderInbox();
   const text = (why || '').trim().slice(0, 1000);
   const ok = await postInbox({ k: allow ? 'ok' : 'no', sid, req: id, text: allow && !isQuestion ? '' : text });
   const doneMsg = allow
     ? (isQuestion && text ? T(`💬 "${text.slice(0, 22)}" 답을 보냈어요`, `💬 Answered "${text.slice(0, 22)}"`) : T('👍 승인을 보냈어요', '👍 Approval sent'))
     : T('🚫 거절을 보냈어요', '🚫 Denial sent');
   remoteNote = { sid, at: Date.now(), text: ok ? doneMsg : lastPostError };
-  if (!ok) answered.delete(id);
+  if (ok) askSent.set(sid, Date.now()); else answered.delete(id);
   renderPanel();
+  renderInbox();
 }
 
+/** 지금 이 화면에서 지시를 보낼 수 있나: PC 는 언제나, 휴대폰은 자리 비움이거나 PC 를 아무도 안 쓸 때(외부 AI 는 언제나). */
+const canSay = (s) => !REMOTE || !!remoteState?.away || !!remoteState?.idle || isVirtualSession(s);
+
+/** 상세 창의 지시 칸 보내기. */
 async function sendSay() {
   const sid = selectedId, text = sayEl.value.trim();
   if (!sid || !text) return;
+  if (!REMOTE) sayEl.value = '';
+  $('rSend').disabled = REMOTE;
+  const ok = await sayTo(sid, text);
+  $('rSend').disabled = false;
+  if (ok && REMOTE && sayEl.value.trim() === text) sayEl.value = '';   // 못 보냈으면 쓴 글을 남긴다
+}
+
+/** 직원에게 지시를 보낸다(상세 창·대화방·결재함·자주 쓰는 지시가 모두 이 길로). 보냈으면 true. 안내 글은 remoteNote 에. */
+async function sayTo(sid, text, handoff = false) {
   if (text.startsWith('/')) {
-    sayEl.value = '';
     wakeTerminal(sid, text);
     remoteNote = { sid, at: Date.now(), text: T(`📋 슬래시 명령(${text})은 터미널 전용입니다! 터미널로 이동됨 (Ctrl+V 후 Enter)`, `📋 Slash command (${text}) is terminal-only! Switched to terminal (Ctrl+V then Enter)`) };
     renderPanel();
-    return;
+    return true;
   }
   if (!REMOTE) {
-    sayEl.value = '';
     if (DEMO) {
       if (!remoteState) remoteState = { installed: true, away: false, s: {} };
       if (!remoteState.s) remoteState.s = {};
@@ -16933,12 +17420,12 @@ async function sendSay() {
       if (!cur.listen && !store.get('skipConnectGuide', false)) {
         openConnectGuide(sid);
       }
-      return;
+      return true;
     }
-    send({ cmd: 'pet-say', sid, text: text.slice(0, 1000) });
+    send({ cmd: 'pet-say', sid, text: text.slice(0, handoff ? HANDOFF_MAX : 1000), handoff });
     playRetroSound('send');
     const s = data.sessions.find((x) => x.id === sid);
-    const isVirtualAi = s && (s.isVirtual || sid.startsWith('mcp_') || (s.entry && s.entry !== 'cli' && s.entry !== 'terminal'));
+    const isVirtualAi = isVirtualSession(s);
     if (isVirtualAi) {
       if (s) {
         s.text = text.slice(0, 100);
@@ -16956,7 +17443,7 @@ async function sendSay() {
       };
       renderPanel();
       if (petOn()) renderPet();
-      return;
+      return true;
     }
     const r = remoteOf(sid);
     const listening = r && r.listen;
@@ -16967,7 +17454,8 @@ async function sendSay() {
       text: listening
         ? T('🚀 지시를 보냈어요…', '🚀 Instruction sent…')
         : (connected
-          ? T('⏳ 지시 등록 완료 (작업 완료 후 자동 전달)', '⏳ Queued (delivered after current task)')
+          ? (s && actOf(s).busy ? T('⏳ 지시 등록 완료 (작업 완료 후 자동 전달)', '⏳ Queued (delivered after current task)')
+            : T('⏳ 맡아 뒀어요 (그 창에서 한 번 답을 마치면 전달)', '⏳ Held (delivered after the next answer in its window)'))
           : T('🔕 Claude Code 연결 필요 (⚙️ 설정 확인)', '🔕 Connect Claude Code in Settings'))
     };
     renderPanel();
@@ -16975,15 +17463,12 @@ async function sendSay() {
     if (!connected && !store.get('skipConnectGuide', false)) {
       openConnectGuide(sid);
     }
-    return;
+    return true;
   }
-  if (!remoteKey) return;
-  $('rSend').disabled = true;
+  if (!remoteKey) return false;
   const ok = await postInbox({ k: 'say', sid, text: text.slice(0, 1000) });
-  $('rSend').disabled = false;
-  if (ok) sayEl.value = '';
   const s = data.sessions.find((x) => x.id === sid);
-  const isVirtualAi = s && (s.isVirtual || sid.startsWith('mcp_') || (s.entry && s.entry !== 'cli' && s.entry !== 'terminal'));
+  const isVirtualAi = isVirtualSession(s);
   if (ok && isVirtualAi) {
     if (s) {
       s.text = text.slice(0, 100);
@@ -17008,6 +17493,7 @@ async function sendSay() {
     };
   }
   renderPanel();
+  return ok;
 }
 $('rSend').addEventListener('click', sendSay);
 sayEl.addEventListener('keydown', (e) => {
@@ -17016,6 +17502,555 @@ sayEl.addEventListener('keydown', (e) => {
     sendSay();
   }
 });
+
+// ───────────────────────────── ⭐ 자주 쓰는 지시 ─────────────────────────
+// 늘 보이는 버튼 줄은 자리를 많이 차지해 뺐던 적이 있다(1.4.8) — 버튼 하나를 눌렀을 때만 목록을 띄운다.
+const quickMenuEl = $('quickMenu');
+let quickFor = null;   // {btn, input, pick(글)} 목록을 연 곳
+
+function closeQuick() { quickMenuEl.hidden = true; quickFor = null; }
+
+function toggleQuick(btn, input, pick, sched = '') {
+  if (quickFor?.btn === btn) { closeQuick(); return; }
+  quickFor = { btn, input, pick, sched: !!sched, sid: sched };
+  quickMenuEl.hidden = false;
+  renderQuick();
+}
+
+function renderQuick() {
+  if (quickFor.sched) renderSched(); else renderQuickList();
+  // 버튼 위쪽에, 자리가 모자라면 아래쪽에
+  const b = quickFor.btn.getBoundingClientRect(), w = quickMenuEl.offsetWidth, h = quickMenuEl.offsetHeight;
+  quickMenuEl.style.left = clamp(b.right - w, 8, Math.max(8, innerWidth - w - 8)) + 'px';
+  quickMenuEl.style.top = clamp(b.top - h - 6 >= 8 ? b.top - h - 6 : b.bottom + 6, 8, Math.max(8, innerHeight - h - 8)) + 'px';
+}
+
+function renderQuickList() {
+  const { input, pick } = quickFor, list = quickList();
+  const rows = list.map((text) => {
+    const row = elem('div', 'qm-row');
+    const go = elem('button', 'qm-go', text);
+    go.title = T('누르면 바로 보냅니다', 'Click to send right away');
+    go.addEventListener('click', () => { closeQuick(); pick(text); });
+    row.append(go);
+    if (!REMOTE) {
+      const del = elem('button', 'qm-del', '✕');
+      del.title = T('목록에서 지우기', 'Remove from the list');
+      del.addEventListener('click', (e) => { e.stopPropagation(); saveQuick(quickList().filter((x) => x !== text)); renderQuick(); });
+      row.append(del);
+    }
+    return row;
+  });
+  if (!rows.length) rows.push(elem('div', 'qm-hint', T('저장한 지시가 없어요', 'No saved instructions')));
+  if (!REMOTE) {
+    const cur = input.value.trim().slice(0, QUICK_LEN);
+    if (list.length >= QUICK_MAX) rows.push(elem('div', 'qm-hint', T(`${QUICK_MAX}개까지 저장할 수 있어요`, `You can save up to ${QUICK_MAX}`)));
+    else if (cur && !list.includes(cur)) {
+      const add = elem('button', 'qm-add', T('＋ 지금 쓴 글을 목록에 저장', '＋ Save what you typed'));
+      add.addEventListener('click', (e) => { e.stopPropagation(); saveQuick([...quickList(), cur]); renderQuick(); });
+      rows.push(add);
+    } else rows.push(elem('div', 'qm-hint', T('글을 쓴 뒤 ⭐를 누르면 저장할 수 있어요', 'Type something, then press ⭐ to save it')));
+  }
+  quickMenuEl.replaceChildren(elem('div', 'qm-title', T('자주 쓰는 지시 — 누르면 바로 보내요', 'Saved instructions — click to send')), ...rows);
+}
+
+// ⏰ 예약 지시(PC 만): 목록은 앱(schedule.json)이 갖고 있고 때가 되면 앱이 보낸다. 화면은 넣고 빼기만 한다.
+let schedule = [];   // [{id, sid, text, at, fail?}]
+const schedOf = (sid) => schedule.filter((x) => x.sid === sid);
+
+function onSchedule(items) {
+  schedule = Array.isArray(items) ? items : [];
+  refreshSchedBtns();
+  if (quickFor?.sched) refreshQuick();
+}
+
+function refreshSchedBtns() {
+  for (const [el, sid] of [[$('rSched'), selectedId], [$('chatSched'), chatFor]]) {
+    const list = REMOTE ? [] : schedOf(sid), bad = list.some((x) => x.fail);
+    el.hidden = REMOTE;
+    const label = list.length ? `⏰${list.length}` : '⏰';
+    if (el.textContent !== label) el.textContent = label;
+    el.classList.toggle('bad', bad);
+    el.title = bad ? T('못 보낸 예약이 있어요', 'A scheduled instruction was not sent') : T('정한 시각에 보내기', 'Send at a set time');
+  }
+}
+
+/** 몇 시 몇 분이 다음에 오는 때(오늘 지났으면 내일). */
+function nextAt(h, m) {
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  if (d <= Date.now()) d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+function whenText(at) {
+  const d = new Date(at), today = new Date();
+  const time = d.toLocaleTimeString(LANG === 'en' ? 'en-US' : 'ko-KR', { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === today.toDateString()) return time;
+  const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
+  if (d.toDateString() === tomorrow.toDateString()) return T(`내일 ${time}`, `Tomorrow ${time}`);
+  return `${d.getMonth() + 1}/${d.getDate()} ${time}`;
+}
+
+function addSched(at) {
+  const { input, sid } = quickFor, text = input.value.trim().slice(0, 1000);
+  if (!text) return;
+  if (!DEMO && !isVirtualSession(data.sessions.find((x) => x.id === sid)) && !claudeConnected()) { closeQuick(); openConnectGuide(sid); return; }
+  if (DEMO) schedule.push({ id: 'd' + Date.now(), sid, text, at });
+  else send({ cmd: 'sched-add', sid, text, at: Math.round(at) });
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  closeQuick();
+  showToast(T(`${whenText(at)}에 보내도록 예약했어요`, `Scheduled for ${whenText(at)}`), '⏰', 3500);
+  if (DEMO) onSchedule(schedule);
+}
+
+function renderSched() {
+  const { input, sid } = quickFor, rows = [], cur = input.value.trim();
+  if (cur.startsWith('/')) rows.push(elem('div', 'qm-hint', T('슬래시 명령(/)은 터미널에서만 돼서 예약할 수 없어요', 'Slash commands only work in the terminal, so they can\'t be scheduled')));
+  else if (cur) {
+    const picks = elem('div', 'qm-times');
+    const pick = (label, at) => {
+      const b = elem('button', 'qm-time', label);
+      b.title = whenText(at());
+      b.addEventListener('click', () => addSched(at()));
+      picks.append(b);
+    };
+    pick(T('30분 뒤', 'In 30 min'), () => Date.now() + 30 * 60000);
+    pick(T('1시간 뒤', 'In 1 hour'), () => Date.now() + 60 * 60000);
+    pick(T('3시간 뒤', 'In 3 hours'), () => Date.now() + 180 * 60000);
+    pick(T('아침 9시', '9 AM'), () => nextAt(9, 0));
+    const own = elem('div', 'qm-own'), time = elem('input', 'field'), ok = elem('button', 'qm-time', T('이 시각에', 'At this time'));
+    time.type = 'time';
+    time.value = quickFor.time || '';
+    time.setAttribute('aria-label', T('보낼 시각', 'Time to send'));
+    time.addEventListener('input', () => { quickFor.time = time.value; });
+    const go = () => { if (time.value) { const [h, m] = time.value.split(':').map(Number); addSched(nextAt(h, m)); } else time.focus(); };
+    time.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    ok.addEventListener('click', go);
+    own.append(time, ok);
+    rows.push(picks, own);
+  } else rows.push(elem('div', 'qm-hint', T('보낼 글을 먼저 쓴 뒤 ⏰를 누르세요', 'Type an instruction first, then press ⏰')));
+  const why = { late: T('PC나 앱이 꺼져 있었어요', 'the PC or app was off'), gone: T('세션이 닫혀 있었어요', 'the session was closed'), off: T('Claude Code 연결이 꺼져 있었어요', 'Claude Code was not connected') };
+  // 닫혀서 사무실에 없는 세션의 예약은 볼 자리가 없으므로 누구의 목록에서든 함께 보여 준다(눌러서 이 직원에게 대신 시킬 수 있다)
+  const orphans = schedule.filter((x) => x.sid !== sid && !data.sessions.some((s) => s.id === x.sid));
+  for (const x of [...schedOf(sid), ...orphans]) {
+    if (x === orphans[0]) rows.push(elem('div', 'qm-hint', T('사무실에 없는 직원의 예약', 'For employees no longer in the office')));
+    const row = elem('div', 'qm-row'), go = elem('button', 'qm-go');
+    go.append(elem('b', x.fail ? 'bad' : '', x.fail ? T(`못 보냄 · ${why[x.fail] || ''}`, `Not sent · ${why[x.fail] || ''}`) : whenText(x.at)), elem('span', '', ' ' + x.text));
+    go.title = T('누르면 예약을 빼고 입력칸으로 가져와요', 'Click to take it off the schedule and edit it');
+    const drop = () => { if (DEMO) onSchedule(schedule.filter((y) => y.id !== x.id)); else send({ cmd: 'sched-del', id: x.id }); };
+    go.addEventListener('click', () => {
+      if (input.value.trim()) { showToast(T('입력칸을 먼저 비워 주세요', 'Clear the input box first'), '⏰', 3000); return; }
+      closeQuick();
+      drop();
+      input.value = x.text;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    });
+    const del = elem('button', 'qm-del', '✕');
+    del.title = T('예약 취소', 'Cancel');
+    del.addEventListener('click', (e) => { e.stopPropagation(); drop(); });
+    row.append(go, del);
+    rows.push(row);
+  }
+  rows.push(elem('div', 'qm-hint', T('PC와 Claude Office가 켜져 있어야 보내요. 10분 넘게 늦으면 보내지 않고 알려 드려요.', 'The PC and Claude Office must be on. If it is more than 10 minutes late, it is not sent and you are told.')));
+  quickMenuEl.replaceChildren(elem('div', 'qm-title', T('예약 — 정한 시각에 보내요', 'Schedule — send at a set time')), ...rows);
+}
+document.addEventListener('pointerdown', (e) => { if (quickFor && !quickMenuEl.contains(e.target) && !quickFor.btn.contains(e.target)) closeQuick(); }, true);
+/** 연 버튼이 화면에서 사라졌으면 닫고, 아니면 자리를 다시 잡는다(휴대폰은 ⭐를 누르면 자판이 내려가며 화면 크기가 바뀐다). */
+function refreshQuick() {
+  if (!quickFor) return;
+  if (!quickFor.btn.isConnected || !quickFor.btn.offsetParent) closeQuick(); else renderQuick();
+}
+addEventListener('resize', refreshQuick);
+$('rQuick').addEventListener('click', () => { if (selectedId) { const sid = selectedId; toggleQuick($('rQuick'), sayEl, (text) => sayTo(sid, text)); } });
+$('rSched').addEventListener('click', () => { if (selectedId) toggleQuick($('rSched'), sayEl, null, selectedId); });
+$('chatSched').addEventListener('click', () => { if (chatFor) toggleQuick($('chatSched'), chatInputEl, null, chatFor); });
+$('chatQuick').addEventListener('click', () => { if (chatFor) { const sid = chatFor; toggleQuick($('chatQuick'), chatInputEl, (text) => sayTo(sid, text).then(onChatSnapshot)); } });
+
+// ───────────────────────────── 💬 대화방 ─────────────────────────
+// PC 앱이 기록 파일에서 읽어 준 지난 지시·답변({type:"chat"})을 메신저처럼 보여 주고 그 자리에서 지시한다.
+// 휴대폰에는 대화 전체를 올리지 않으므로 마지막 지시와 답변만 보인다.
+const chatModalEl = $('chatModal'), chatListEl = $('chatList'), chatInputEl = $('chatInput'), chatSearchEl = $('chatSearch');
+let chatFor = null, chatItems = null, chatCut = false, chatSig = '', chatDrawn = '', chatTimer = 0;
+const chatAskEls = new Map();
+
+function openChat(sid) {
+  if (selectedId !== sid) selectSession(sid);
+  if (!data.sessions.some((s) => s.id === sid)) return;
+  if (chatFor !== sid) chatInputEl.value = '';
+  chatFor = sid;
+  chatItems = null; chatCut = false; chatSig = chatDrawn = '';
+  chatSearchEl.value = '';
+  chatListEl.replaceChildren();
+  chatModalEl.hidden = false;
+  onChatSnapshot();
+  if (!REMOTE) chatInputEl.focus();   // 휴대폰은 열자마자 자판이 올라오지 않게
+}
+function closeChat() { chatModalEl.hidden = true; chatFor = null; closeQuick(); }
+
+/** 상태가 바뀔 때마다: 대화가 이어졌으면 앱에 다시 달라고 한다(1.5초에 한 번까지). */
+function onChatSnapshot() {
+  if (chatModalEl.hidden) return;
+  const s = data.sessions.find((x) => x.id === chatFor);
+  if (!s || selectedId !== chatFor) { closeChat(); return; }
+  const sig = [s.last, s.done, s.prompt].join('|');
+  if (sig !== chatSig && !chatTimer) {
+    chatSig = sig;
+    if (host && !DEMO && !REMOTE) {
+      send({ cmd: 'chat', id: s.id });
+      chatTimer = setTimeout(() => { chatTimer = 0; onChatSnapshot(); }, 1500);
+    }
+  }
+  renderChat(s);
+}
+
+function onChat(m) {
+  if (chatModalEl.hidden || m.id !== chatFor) return;
+  chatItems = m.items || null;
+  chatCut = !!m.cut;
+  const s = data.sessions.find((x) => x.id === chatFor);
+  if (s) renderChat(s);
+}
+
+function chatRows(s) {
+  if (chatItems?.length) return chatItems;
+  return [...(s.prompt ? [{ who: 'me', text: s.prompt }] : []), ...(s.reply ? [{ who: 'ai', t: s.last, text: s.reply }] : [])];
+}
+
+/** 찾는 말을 <mark> 로 감싼다(글자는 모두 textContent 로만 넣는다). */
+function markText(el, text, q) {
+  const low = text.toLowerCase();
+  let i = 0;
+  for (let j; q && (j = low.indexOf(q, i)) >= 0; i = j + q.length) el.append(text.slice(i, j), elem('mark', '', text.slice(j, j + q.length)));
+  el.append(text.slice(i));
+}
+
+function bubble(r, q, cls = '') {
+  const el = elem('div', `cm ${r.who === 'ai' ? 'ai' : 'me'}${cls}`), body = elem('div', 'cm-body');
+  markText(body, r.text, q);
+  el.append(body, elem('span', 'cm-t', (r.who === 'phone' ? '📱 ' : '') + (r.t ? fmtTime(r.t).slice(0, 5) : '')));
+  return el;
+}
+
+function renderChat(s) {
+  const a = actOf(s), q = chatSearchEl.value.trim().toLowerCase();
+  $('chatName').textContent = displayName(s);
+  $('chatState').textContent = `${sessionStatus(s).label} · ${s.text}`;
+  const all = chatRows(s);
+  const rows = q ? all.filter((r) => r.who !== 'work' && r.text.toLowerCase().includes(q)) : all;
+  $('chatFound').textContent = q ? T(`${rows.length}개`, `${rows.length} found`) : '';
+  const said = remoteOf(s.id)?.said;
+  const queued = !q && said?.state === 'queued' ? said : null;
+
+  // 같은 내용이면 다시 그리지 않는다(읽거나 글을 고르던 자리가 튀지 않게)
+  const drawn = [all.length, all[all.length - 1]?.text, all[all.length - 1]?.t, chatCut, q, queued?.t].join('|');
+  if (drawn !== chatDrawn) {
+    const first = !chatDrawn || !chatListEl.childElementCount;
+    const atEnd = first || q || chatListEl.scrollHeight - chatListEl.scrollTop - chatListEl.clientHeight < 60;
+    chatDrawn = drawn;
+    const els = [];
+    if (!q && !chatItems?.length) els.push(elem('div', 'cm-note', REMOTE ? T('휴대폰에서는 마지막 지시와 답변만 보여요', 'The phone shows only the last prompt and answer')
+      : T('마지막 지시와 답변', 'Last prompt and answer')));
+    else if (!q && chatCut) els.push(elem('div', 'cm-note', T('여기보다 앞의 대화는 줄였어요', 'Earlier messages are not shown')));
+    let day = '';
+    for (const r of rows) {
+      const d = r.t ? new Date(r.t).toLocaleDateString(LANG === 'en' ? 'en-US' : 'ko-KR', { month: 'long', day: 'numeric', weekday: 'short' }) : day;
+      if (d !== day) { day = d; els.push(elem('div', 'cm-day', d)); }
+      if (r.who === 'work') { els.push(elem('div', 'cm-note', T(`🔧 도구 ${r.text}번 사용`, `🔧 Used ${r.text} tools`))); continue; }
+      if (r.who === 'note') { els.push(elem('div', 'cm-note', r.text)); continue; }
+      els.push(bubble(r, q));
+    }
+    if (q && !rows.length) els.push(elem('div', 'cm-note', T('찾는 말이 없어요', 'Nothing found')));
+    if (queued) {
+      const el = elem('div', 'cm me queued');
+      el.append(elem('div', 'cm-body', queued.text || ''), elem('span', 'cm-t', T('⏳ 전달 대기', '⏳ Queued')));
+      els.push(el);
+    }
+    chatListEl.replaceChildren(...els);
+    if (atEnd) chatListEl.scrollTop = chatListEl.scrollHeight;
+  }
+
+  // 승인·질문은 대화방에서도 바로 답한다
+  const asks = activeAsksOf(s), keep = new Set(asks.map((x) => x.id));
+  for (const [id, el] of chatAskEls) if (!keep.has(id) || el.dataset.sid !== s.id) { el.remove(); chatAskEls.delete(id); }
+  for (const x of asks) {
+    let el = chatAskEls.get(x.id);
+    if (!el) { el = makeAsk(s.id, x); chatAskEls.set(x.id, el); $('chatAsks').append(el); }
+    for (const b of el.querySelectorAll('button')) b.disabled = answered.has(x.id);
+  }
+  $('chatBusy').hidden = !a.busy;
+  $('chatBusy').textContent = `${s.icon} ${s.text}…`;
+  $('chatSay').hidden = $('rSayWrap').hidden;
+  refreshSchedBtns();
+  $('chatSaid').textContent = $('rSaid').textContent;
+}
+
+async function sendChat() {
+  const text = chatInputEl.value.trim();
+  if (!text || !chatFor || selectedId !== chatFor) return;
+  chatInputEl.value = '';
+  if (!await sayTo(chatFor, text) && !chatInputEl.value) chatInputEl.value = text;   // 못 보냈으면 쓴 글을 돌려준다
+  onChatSnapshot();
+}
+$('chatSend').addEventListener('click', sendChat);
+chatInputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey || (!REMOTE && !e.shiftKey))) { e.preventDefault(); sendChat(); }
+});
+chatSearchEl.addEventListener('input', onChatSnapshot);
+$('chatClose').addEventListener('click', closeChat);
+$('pChat').addEventListener('click', () => { if (selectedId) openChat(selectedId); });
+chatModalEl.addEventListener('click', (e) => { if (e.target === chatModalEl) closeChat(); });
+
+// ───────────────────────────── ➡️ 일 넘기기 ─────────────────────────
+// 앞 직원이 받은 지시와 마지막 답변을 묶어 다른 직원에게 지시로 보낸다. 보내기 전에 사람이 보고 고친다.
+const HANDOFF_MAX = 6000;   // RemoteHub.MaxHandOff 와 같게(휴대폰은 여느 지시처럼 1000자)
+const HAND_TIP = T('이 직원이 한 일을 다른 직원에게 이어서 시키기', "Give this employee's work to another employee");
+const handModalEl = $('handModal'), handToEl = $('handTo'), handTaskEl = $('handTask'), handCtxEl = $('handCtx');
+let handFrom = null, handAuto = '';   // handAuto: 저절로 채운 글(사람이 고쳤으면 덮어쓰지 않는다)
+
+/** 일을 받을 수 있는 직원: 퇴근하지 않았고 지금 지시를 보낼 수 있는 다른 직원. 쉬는 직원부터. */
+const handTargets = (sid) => data.sessions.filter((s) => s.id !== sid && s.act !== 'away' && canSay(s)).sort((a, b) => !!(actOf(a).busy || isWaiting(a)) - !!(actOf(b).busy || isWaiting(b)));
+
+function handContext(s, prompt, reply) {
+  const head = [s.cwd ? T('작업 폴더: ', 'Folder: ') + s.cwd : '', prompt ? T('받은 지시: ', 'Instruction: ') + prompt : ''].filter(Boolean).join('\n');
+  const room = (REMOTE ? 1000 : HANDOFF_MAX) - 260 - head.length;   // 260: 앞에 붙는 말과 이어서 할 일
+  const body = reply && room > 50 ? T('마지막 답변:\n', 'Last answer:\n') + (reply.length > room ? reply.slice(0, room) + '…' : reply) : '';
+  return [head, body].filter(Boolean).join('\n\n');
+}
+
+function setHandContext(text) {
+  if (handCtxEl.value !== handAuto) return;
+  handCtxEl.value = handAuto = text;
+}
+
+function openHandoff(sid) {
+  const s = data.sessions.find((x) => x.id === sid), list = handTargets(sid);
+  if (!s || !canHandOff(sid)) return;
+  handFrom = sid;
+  $('handName').textContent = T(`➡️ ${displayName(s)}의 일 넘기기`, `➡️ Hand off ${displayName(s)}'s work`);
+  handToEl.replaceChildren(...list.map((t) => {
+    const o = elem('option', '', `${displayName(t)} · ${teamLabel(t.team)} · ${sessionStatus(t).label}`);
+    o.value = t.id;
+    return o;
+  }));
+  if (!REMOTE && s.cwd) {
+    const o = elem('option', '', T('＋ 새 직원 부르기 (같은 폴더, 새 창)', '＋ New employee (same folder, new window)'));
+    o.value = NEW_HAND;
+    handToEl.append(o);
+  }
+  handTaskEl.value = '';
+  handCtxEl.value = handAuto = '';
+  setHandContext(handContext(s, s.prompt, s.reply));
+  handModalEl.hidden = false;
+  if (host && !DEMO && !REMOTE) send({ cmd: 'chat', id: sid });   // 화면에 있는 답변은 앞부분뿐이라 기록에서 다 읽어 온다
+  if (!REMOTE) handTaskEl.focus();
+}
+const NEW_HAND = '+new';
+const canHandOff = (sid) => handTargets(sid).length > 0 || (!REMOTE && !!data.sessions.find((x) => x.id === sid)?.cwd);
+
+function closeHandoff() { handModalEl.hidden = true; handFrom = null; }
+
+function onHandChat(m) {
+  const s = m.id === handFrom && data.sessions.find((x) => x.id === handFrom);
+  if (!s || !m.items) return;
+  const last = (...who) => m.items.findLast((x) => who.includes(x.who))?.text;
+  setHandContext(handContext(s, last('me', 'phone') || s.prompt, last('ai') || s.reply));
+}
+
+async function sendHandoff() {
+  const from = data.sessions.find((x) => x.id === handFrom), to = data.sessions.find((x) => x.id === handToEl.value);
+  const fresh = handToEl.value === NEW_HAND;
+  if (!from || (!to && !fresh)) { showToast(T('그 직원이 자리에 없어요. 다시 골라 주세요', 'That employee is no longer here. Pick another one'), '⚠️'); return; }
+  const task = handTaskEl.value.trim() || T('하던 일을 이어서 진행해 주세요.', 'Please continue the work.');
+  const text = T(`「${displayName(from)}」 직원이 하던 일을 넘겨받았습니다.\n이어서 할 일: ${task}`, `You are taking over work from "${displayName(from)}".\nWhat to do next: ${task}`)
+    + (handCtxEl.value.trim() ? T('\n\n── 앞 직원에게서 받은 내용 ──\n', '\n\n── From the previous employee ──\n') + handCtxEl.value.trim() : '');
+  if (text.length > (REMOTE ? 1000 : HANDOFF_MAX)) {
+    showToast(T(`글이 너무 길어요(${text.length}자) — 넘길 내용을 줄여 주세요`, `Too long (${text.length} characters) — shorten the content`), '⚠️', 3500);
+    return;
+  }
+  if (fresh) { openNewChat(from.cwd, text, () => { markSeen(from); closeHandoff(); renderInbox(); }); return; }
+  $('handSend').disabled = true;
+  const ok = await sayTo(to.id, text, true);
+  $('handSend').disabled = false;
+  if (remoteNote?.sid === to.id) showToast(`${displayName(to)} — ${remoteNote.text}`, '➡️', 3000);
+  if (!ok) return;
+  if (DEMO || isVirtualSession(to) || remoteOf(to.id)?.listen) markSeen(from);   // 바로 넘어갔으면 앞 직원의 일은 확인한 것
+  closeHandoff();
+  renderInbox();
+}
+$('handSend').addEventListener('click', sendHandoff);
+$('handClose').addEventListener('click', closeHandoff);
+handModalEl.addEventListener('click', (e) => { if (e.target === handModalEl) closeHandoff(); });
+handTaskEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendHandoff(); } });
+$('pHand').addEventListener('click', () => { if (selectedId) openHandoff(selectedId); });
+
+// ───────────────────────────── 🔎 모든 대화에서 찾기 ─────────────────────────
+// 사무실에 없는 지난 대화까지 PC 앱이 기록 파일에서 찾아 준다. 대화 전체는 휴대폰에 올리지 않으므로 PC 에서만.
+// ───────────────────────────── 🧑‍💻 새 직원 부르기 ─────────────────────────
+// 앱이 새 콘솔 창에 Claude Code 를 연다(PC 만). 폴더는 지금 있는 직원들의 폴더나 폴더 고르기 창에서.
+const hireModalEl = $('hireModal'), hireDirEl = $('hireDir'), hireTextEl = $('hireText');
+const PICK_DIR = '+pick';
+let hirePicked = [], hireLast = '', onHired = null;
+
+function openHire() {
+  const cur = data.sessions.find((s) => s.id === selectedId)?.cwd;
+  fillHireDirs(cur || hireLast);
+  hireModalEl.hidden = false;
+  hireTextEl.focus();
+}
+function closeHire() { hireModalEl.hidden = true; }
+
+function fillHireDirs(want) {
+  const seen = new Set(), dirs = [];
+  for (const d of [...hirePicked, ...[...data.sessions].sort((a, b) => (b.last || 0) - (a.last || 0)).map((s) => isVirtualSession(s) ? '' : s.cwd)]) {
+    if (!d || seen.has(d.toLowerCase())) continue;
+    seen.add(d.toLowerCase());
+    dirs.push(d);
+  }
+  const opts = dirs.map((d) => { const o = elem('option', '', d); o.value = d; return o; });
+  const pick = elem('option', '', T('다른 폴더 고르기…', 'Choose another folder…'));
+  pick.value = PICK_DIR;
+  hireDirEl.replaceChildren(...opts, pick);
+  hireDirEl.value = dirs.find((d) => d.toLowerCase() === want?.toLowerCase()) || dirs[0] || PICK_DIR;
+  hireLast = hireDirEl.value;
+  $('hireSend').disabled = hireLast === PICK_DIR;
+}
+
+function onFolder(path) {
+  hirePicked = [path, ...hirePicked.filter((d) => d !== path)].slice(0, 5);
+  fillHireDirs(path);
+}
+
+function openNewChat(cwd, text, done) {
+  if (DEMO) { showToast(T('견본에서는 새 창을 열지 않아요', 'The demo does not open a new window'), '👋', 3000); done(); return; }
+  onHired = done;
+  send({ cmd: 'new-chat', cwd, text });
+}
+function onNewChat(m) {
+  showToast(m.msg, m.ok ? '👋' : '⚠️', 5000);
+  const done = onHired;
+  onHired = null;
+  if (m.ok) done?.();   // 못 열었으면 쓴 글이 사라지지 않게 창을 그대로 둔다
+}
+
+hireDirEl.addEventListener('change', () => {
+  if (hireDirEl.value !== PICK_DIR) { hireLast = hireDirEl.value; $('hireSend').disabled = false; return; }
+  fillHireDirs(hireLast);   // 고르다 취소하면 앞의 것으로
+  pickHireDir();
+});
+function pickHireDir() { if (DEMO) onFolder('C:\\Projects\\new-app'); else send({ cmd: 'pick-folder' }); }
+$('hirePick').addEventListener('click', pickHireDir);
+$('hireSend').addEventListener('click', () => { if (hireDirEl.value !== PICK_DIR) openNewChat(hireDirEl.value, hireTextEl.value.trim(), () => { hireTextEl.value = ''; closeHire(); }); });
+$('hireClose').addEventListener('click', closeHire);
+hireModalEl.addEventListener('click', (e) => { if (e.target === hireModalEl) closeHire(); });
+$('btnHire').hidden = REMOTE;
+$('btnHire').addEventListener('click', openHire);
+
+const findModalEl = $('findModal'), findInputEl = $('findInput'), findListEl = $('findList'), findStatEl = $('findStat');
+let findSeq = 0, findTimer = 0, findQ = '';
+const aroundEls = new Map();   // "대화:자리" → 펼친 칸
+
+function openFind(q = '') {
+  if (REMOTE) return;
+  findModalEl.hidden = false;
+  if (q) findInputEl.value = q;
+  findInputEl.focus();
+  findInputEl.select();
+  if (findInputEl.value.trim() !== findQ) runFind();
+}
+function closeFind() {
+  findModalEl.hidden = true;
+  clearTimeout(findTimer);
+  if (findModalEl.classList.contains('busy')) { send({ cmd: 'find-stop' }); findModalEl.classList.remove('busy'); findQ = ''; }
+}
+
+function runFind() {
+  clearTimeout(findTimer);
+  findQ = findInputEl.value.trim();
+  findSeq++;
+  aroundEls.clear();
+  findListEl.replaceChildren();
+  const short = findQ.length < 2;
+  findModalEl.classList.toggle('busy', !short);
+  findStatEl.textContent = short ? T('두 글자부터 찾아요', 'Type at least two characters') : T('찾는 중…', 'Searching…');
+  if (short) { if (host && !DEMO) send({ cmd: 'find-stop' }); return; }
+  if (DEMO) onFound({ seq: findSeq, items: demoFind(findQ.toLowerCase()) });
+  else send({ cmd: 'find', q: findQ, seq: findSeq });
+}
+
+function demoFind(q) {
+  return data.sessions.map((s) => {
+    const hits = [['ai', s.reply], ['me', s.prompt]].filter(([, x]) => x?.toLowerCase().includes(q)).map(([who, text], i) => ({ t: s.last, who, text, pos: i }));
+    return { id: s.id, name: s.name, folder: s.cwd, last: s.last, total: hits.length, hits };
+  }).filter((x) => x.total);
+}
+
+function onFound(m) {
+  if (m.seq !== findSeq || findModalEl.hidden) return;
+  findModalEl.classList.remove('busy');
+  const items = m.items || [], n = items.reduce((a, x) => a + x.total, 0);
+  findStatEl.textContent = m.failed ? T('기록을 읽지 못했어요', "Couldn't read the conversation records")
+    : n ? T(`대화 ${items.length}개에서 ${n}곳`, `${n} matches in ${items.length} conversations`)
+    : T('찾는 말이 없어요', 'Nothing found');
+  findListEl.replaceChildren(...items.map(foundGroup));
+}
+
+function foundGroup(f) {
+  const live = data.sessions.find((s) => s.id === f.id), q = findQ;
+  const el = elem('section', 'fd-group'), head = elem('div', 'fd-head');
+  const folder = (f.folder || '').split(/[\\/]/).filter(Boolean).slice(-2).join('/');
+  head.append(elem('b', '', live ? displayName(live) : f.name || T('이름 없는 대화', 'Untitled')),
+    elem('span', 'dim', [folder, live ? T('사무실에 있음', 'In the office') : T('지난 대화', 'Past conversation'), T(`${f.total}곳`, `${f.total} matches`)].filter(Boolean).join(' · ')), elem('span', 'sp'));
+  const act = elem('button', 'mini', live ? T('대화방', 'Open chat') : T('여는 명령 복사', 'Copy resume command'));
+  if (live) act.addEventListener('click', () => { closeFind(); openChat(f.id); chatSearchEl.value = q; onChatSnapshot(); });
+  else {
+    act.title = T('그 폴더의 터미널에 붙여 넣으면 이 대화를 이어서 엽니다', 'Paste it in a terminal in that folder to continue this conversation') + (f.folder ? `\n${f.folder}` : '');
+    act.addEventListener('click', () => navigator.clipboard?.writeText(`claude --resume ${f.id}`)
+      .then(() => showToast(T(`복사했어요 — ${folder || '그'} 폴더의 터미널에 붙여 넣으세요`, `Copied — paste it in a terminal in ${folder || 'that folder'}`), '📋', 3500)).catch(() => {}));
+  }
+  head.append(act);
+  el.append(head);
+  for (const h of f.hits) {
+    const row = elem('button', 'fd-hit'), text = elem('span', 'fd-text');
+    row.title = T('앞뒤 대화 보기', 'Show the conversation around it');
+    markText(text, h.text, q.toLowerCase());
+    row.append(elem('span', 'fd-when dim', h.t ? `${new Date(h.t).toLocaleDateString(LANG === 'en' ? 'en-US' : 'ko-KR', { month: 'numeric', day: 'numeric' })} ${fmtTime(h.t).slice(0, 5)}` : ''),
+      elem('span', 'fd-who', h.who === 'ai' ? T('답변', 'Answer') : T('지시', 'Prompt')), text);
+    row.addEventListener('click', () => toggleAround(f, h, row));
+    el.append(row);
+  }
+  if (f.total > f.hits.length) el.append(elem('div', 'fd-more dim', T(`이보다 앞선 ${f.total - f.hits.length}곳은 줄였어요`, `${f.total - f.hits.length} earlier matches not shown`)));
+  return el;
+}
+
+function toggleAround(f, h, row) {
+  const key = `${f.id}:${h.pos}`;
+  if (aroundEls.has(key)) { aroundEls.get(key).remove(); aroundEls.delete(key); return; }
+  const box = elem('div', 'fd-around');
+  box.append(elem('div', 'cm-note', T('읽는 중…', 'Loading…')));
+  aroundEls.set(key, box);
+  row.after(box);
+  if (DEMO) onAround({ id: f.id, pos: h.pos, before: 0, items: [{ t: h.t, who: h.who, text: h.text }] });
+  else send({ cmd: 'around', id: f.id, pos: h.pos });
+}
+
+function onAround(m) {
+  const box = aroundEls.get(`${m.id}:${m.pos}`);
+  if (!box) return;
+  const els = (m.items || []).map((r, i) => (r.who === 'work' ? elem('div', 'cm-note', T(`🔧 도구 ${r.text}번 사용`, `🔧 Used ${r.text} tools`))
+    : r.who === 'note' ? elem('div', 'cm-note', r.text) : bubble(r, findQ.toLowerCase(), i === m.before ? ' hit' : '')));
+  box.replaceChildren(...(els.length ? els : [elem('div', 'cm-note', T('그 사이 기록이 바뀌어 읽지 못했어요', 'The record has changed and could not be read'))]));
+  const hit = box.querySelector('.hit');
+  if (hit) box.scrollTop = hit.offsetTop - box.offsetTop - 30;
+}
+
+findInputEl.addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(runFind, 500); });
+findInputEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); runFind(); } });
+$('findClose').addEventListener('click', closeFind);
+findModalEl.addEventListener('click', (e) => { if (e.target === findModalEl) closeFind(); });
+$('btnFind').hidden = REMOTE;
+$('btnFind').addEventListener('click', () => openFind());
 
 const RECONNECTING = T('연결이 끊겨 다시 잇는 중…', 'Disconnected, reconnecting…');
 
@@ -17168,7 +18203,8 @@ function startDemo() {
       now: t,
       hooks: { state: 'on', last: t - 30000 },
       sessions: people.map((p, i) => {
-        const [act, icon, text] = p.id === 'demo-c2' ? ['away', '🚪', T('퇴근', 'Gone home')] : script[(step + i * 2) % script.length];
+        const pin = { 'demo-c2': ['away', '🚪', T('퇴근', 'Gone home')], 'demo-a2': script[11], 'demo-b1': script[7], 'demo-b2': script[6], 'demo-c1': script[11] }[p.id];
+        const [act, icon, text] = pin || script[(step + i * 2) % script.length];
         const delegating = act === 'delegating';
         return {
           ...p,
@@ -17177,7 +18213,9 @@ function startDemo() {
           branch: 'main',
           model: 'claude-opus-5-5',
           act, icon, text,
-          since: t - ((t - base) % 4000) - i * 47000,
+          since: (pin ? base : t - ((t - base) % 4000)) - i * 47000,
+          done: p.id === 'demo-a2' ? base - 47000 : undefined,
+          stage: p.id === 'demo-a2' ? 3 : ['thinking', 'reading', 'searching', 'browsing', 'planning'].includes(act) ? 1 : 2,
           last: t - 1500,
           started: base - (people.length - i) * 600000,
           prompt: T('결제 실패 시 재시도 로직을 점검하고, 실패한 요청은 로그에 남겨줘', 'Check the retry logic for failed payments and log the failed requests'),
@@ -17198,7 +18236,7 @@ function startDemo() {
             { content: T('모바일 터치 제스처 최적화', 'Optimize mobile touch gestures'), status: 'pending' },
           ] : null,
           secret: p.id === 'demo-b1',
-          ctx: p.id === 'demo-c2' ? null : (p.id === 'demo-a1' ? 172000 : p.id === 'demo-b1' ? 188000 : 94000),
+          ctx: p.id === 'demo-c2' ? null : (p.id === 'demo-a1' ? 344000 : p.id === 'demo-b1' ? 376000 : 94000),
           recent: [
             { t: t - 4000, icon, text },
             { t: t - 9000, icon: '📄', text: T('Program.cs 읽는 중', 'Reading Program.cs') },
@@ -17240,7 +18278,7 @@ function startDemo() {
       diff: `--- a/CartService.cs\n+++ b/CartService.cs\n@@ -24,4 +24,7 @@\n-    public decimal GetTotal() => 0;\n+    public decimal GetTotal() {\n+        // 합계 및 할인율 계산 적용\n+        return Items.Sum(i => i.Price * i.Qty);\n+    }`,
       t: base - 40000
     }] },
-    'demo-a2': { listen: false, asks: [{ id: 'demo-q1', kind: 'question', text: T('질문에 답해주세요!', 'Got a question!'),
+    'demo-b3': { listen: false, asks: [{ id: 'demo-q1', kind: 'question', text: T('질문에 답해주세요!', 'Got a question!'),
       detail: T('버튼 강조 색상을 어떤 톤으로 통일할까요?', 'Which accent tone should we use for buttons?'),
       options: [T('보라색 (#7c6be0 · 기본)', 'Purple (#7c6be0 · default)'), T('민트색 (#3ccf91)', 'Mint (#3ccf91)'), T('앰버 골드 (#ffb347)', 'Amber gold (#ffb347)')],
       t: base - 25000 }] },
@@ -17316,6 +18354,12 @@ if (REMOTE) {
     else if (m?.type === 'share') onSavedShare(m.data);
     else if (m?.type === 'remote') onRemote(m.data);
     else if (m?.type === 'select') selectSession(m.id);
+    else if (m?.type === 'chat') { onChat(m); onHandChat(m); }
+    else if (m?.type === 'schedule') onSchedule(m.items);
+    else if (m?.type === 'folder') onFolder(m.path);
+    else if (m?.type === 'new-chat') onNewChat(m);
+    else if (m?.type === 'found') onFound(m);
+    else if (m?.type === 'around') onAround(m);
     else if (m?.type === 'reset') resetScreenSettings();
     else if (m?.type === 'visible') windowHidden = !m.value;
     else if (m?.type === 'sound') playRetroSound(m.kind);

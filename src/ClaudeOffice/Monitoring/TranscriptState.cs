@@ -90,6 +90,12 @@ internal sealed class TranscriptState
     public DateTime BaseSinceUtc;
     public string? LastCompletedMessageId;
 
+    /// <summary>응답을 마친 시각. 화면이 이것으로 "결재 대기"(마쳤는데 아직 안 본 일)를 가린다. 새로 일을 시작하면 비운다.</summary>
+    public DateTime DoneUtc;
+
+    /// <summary>지금 지시의 단계: 0 없음, 1 파악(읽기·생각), 2 작업(수정·실행), 3 보고(응답 완료).</summary>
+    public int Stage;
+
     public readonly Dictionary<string, PendingTool> Pending = new(StringComparer.Ordinal);
     public readonly List<LogItem> Recent = new();
 

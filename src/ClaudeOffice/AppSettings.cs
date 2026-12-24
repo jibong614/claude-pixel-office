@@ -22,6 +22,11 @@ internal sealed class AppSettings
     /// <summary>오래(NotifyDoneMinutes 분 넘게) 일하던 직원이 일을 마치면 알림.</summary>
     public bool NotifyDone { get; set; } = true;
     public int NotifyDoneMinutes { get; set; } = 10;
+    /// <summary>승인·질문·오류를 NotifyAgainMinutes 분 넘게 그대로 두면 다시 알림(한 번 기다릴 때 최대 3번).</summary>
+    public bool NotifyAgain { get; set; } = true;
+    public int NotifyAgainMinutes { get; set; } = 10;
+    /// <summary>마친 일을 확인하지 않은 채 NotifyAgainMinutes 분이 지나면 한 번 알림(확인하지 않는 습관이면 잦으므로 기본은 끔).</summary>
+    public bool NotifyAgainDone { get; set; }
     public bool NotifySound { get; set; } = true;
     /// <summary>방해 금지 시간대(시, 0~23). 시작 &gt; 끝이면 자정을 넘긴다(22 → 8).</summary>
     public bool QuietEnabled { get; set; }

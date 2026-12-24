@@ -18,6 +18,7 @@ public enum Activity
     Asking,     // AskUserQuestion / ExitPlanMode — 사람의 답을 기다림
     Waiting,    // 파일 수정이 끝나지 않음 — 권한 승인 대기로 추정
     Working,    // 그 밖의 도구(MCP 등)
+    Failed,     // 오류(로그인 풀림·사용 한도·서버 문제)로 멈춤 — 사람이 다시 시켜야 움직인다
     Idle,       // 응답을 마치고 대기
     Sleeping,   // 오래 대기 / 응답 없음
     Away,       // 몇 시간째 기록 없음 — 퇴근

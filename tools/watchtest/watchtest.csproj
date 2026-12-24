@@ -2,13 +2,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\src\ClaudeOffice\Monitoring\*.cs" />
-    <Compile Include="..\..\src\ClaudeOffice\Hooks\*.cs" />
-    <Compile Include="..\..\src\ClaudeOffice\Remote\*.cs" />
+    <!-- 앱을 통째로 참조한다(파일을 골라 넣으면 새 폴더가 생길 때마다 빌드가 깨졌다) -->
+    <ProjectReference Include="..\..\src\ClaudeOffice\ClaudeOffice.csproj" />
   </ItemGroup>
 </Project>

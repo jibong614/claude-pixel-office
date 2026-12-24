@@ -36,7 +36,9 @@ internal sealed record EmployeeDto(
     DayDto? Week,
     string? Thinking = null,
     List<TodoDto>? Todos = null,
-    bool Secret = false);
+    bool Secret = false,
+    long? Done = null,     // 응답을 마친 시각(결재 대기 판단). 세션을 닫았으면 없음
+    int? Stage = null);    // 1 파악 · 2 작업 · 3 보고
 
 internal sealed record TodoDto(string Content, string Status);
 
@@ -98,9 +100,10 @@ internal static class SnapshotBuilder
         foreach (var it in interns.OrderBy(x => x.StartedUtc))
         {
             var (ia, ii, itx, isince) = View(it, now, hooksOn);
-            bool finished = ia is Activity.Idle or Activity.Sleeping or Activity.Away;
+            bool finished = ia is Activity.Idle or Activity.Sleeping or Activity.Away or Activity.Failed;
             if (finished && now - it.LastActivityUtc > InternLinger) continue;
-            if (finished) { ia = Activity.Idle; ii = "✅"; itx = L.T("다 했어요!", "All done!"); }
+            if (ia == Activity.Failed) ia = Activity.Idle;   // 오류로 멈춘 인턴: 까닭을 그대로 말하고 떠난다(직원이 이어서 처리)
+            else if (finished) { ia = Activity.Idle; ii = "✅"; itx = L.T("다 했어요!", "All done!"); }
             if (ia is Activity.Waiting && it.Wait != null) internWaitSince ??= isince;
             internDtos.Add(new InternDto(it.Id, ToolCatalog.AgentName(it.AgentType), it.Description,
                 Lower(ia), ii, itx, Ms(isince)));
@@ -139,7 +142,9 @@ internal static class SnapshotBuilder
             Week: RangeDay(s, internList, today.AddDays(-6), today),
             Thinking: TranscriptParser.RedactSecrets(s.LastThinking),
             Todos: s.Todos?.Select(t => new TodoDto(t.Content, t.Status)).ToList(),
-            Secret: s.HasSecret);
+            Secret: s.HasSecret,
+            Done: s.DoneUtc != default && s.EndedUtc < s.DoneUtc ? Ms(s.DoneUtc) : null,
+            Stage: s.Stage > 0 ? s.Stage : null);
     }
 
     /// <summary>지금 보여 줄 행동·아이콘·말풍선 문구·그 상태가 시작된 시각.</summary>
@@ -184,7 +189,7 @@ internal static class SnapshotBuilder
             since = s.BaseSinceUtc != default ? s.BaseSinceUtc : s.LastActivityUtc;
         }
 
-        if (act is Activity.Asking or Activity.Waiting)
+        if (act is Activity.Asking or Activity.Waiting or Activity.Failed)
             return (act, icon, text, since);   // 사람을 기다리는 중이면 오래돼도 그대로
 
         // 완료/대기 보고 후 8초가 지나면 현재 상태 문구를 '대기 중'으로 전환하여 말풍선이 계속 화면에 고정되지 않게 한다

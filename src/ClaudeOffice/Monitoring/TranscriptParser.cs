@@ -146,6 +146,8 @@ internal static partial class TranscriptParser
         if (raw.TrimStart().StartsWith("[Request interrupted", StringComparison.Ordinal))
         {
             s.Pending.Clear();
+            s.DoneUtc = default;
+            s.Stage = 0;
             s.SetBase(Activity.Idle, "⏹️", L.T("중단됨", "Stopped"), ts);
             s.Log(ts, "⏹️", L.T("작업이 중단됨", "Interrupted"));
             return;
@@ -156,6 +158,8 @@ internal static partial class TranscriptParser
         {
             s.LastPrompt = "📱 " + ToolCatalog.Clip(Spaces().Replace(fromPhone, " "), 300);
             s.LastPromptFromPhone = true;
+            s.DoneUtc = default;
+            s.Stage = 1;
             s.SetBase(Activity.Thinking, "💭", L.T("생각 중", "Thinking"), ts);
             s.Log(ts, "📱", L.T("휴대폰 지시: ", "From the phone: ") + ToolCatalog.Clip(fromPhone, 60));
             return;
@@ -166,8 +170,20 @@ internal static partial class TranscriptParser
 
         s.LastPrompt = clean;
         s.LastPromptFromPhone = false;
+        s.DoneUtc = default;
+        s.Stage = 1;
         s.SetBase(Activity.Thinking, "💭", L.T("생각 중", "Thinking"), ts);
         s.Log(ts, "📨", L.T("지시: ", "Prompt: ") + ToolCatalog.Clip(clean, 60));
+    }
+
+    /// <summary>멈춘 까닭을 사람이 할 일이 보이는 말로. 종류(error)가 없거나 처음 보는 것이면 본문에서 찾고, 그래도 모르면 "오류로 멈춤".</summary>
+    private static string FailText(string? error, string message)
+    {
+        bool Has(string word) => (error ?? "").Contains(word, StringComparison.OrdinalIgnoreCase) || message.Contains(word, StringComparison.OrdinalIgnoreCase);
+        if (Has("authenticat") || Has("/login")) return L.T("로그인이 풀려 멈춤", "Stopped: login needed");
+        if (Has("rate_limit") || Has("usage limit") || Has("hit your limit")) return L.T("사용 한도에 걸려 멈춤", "Stopped: usage limit");
+        if (Has("overloaded") || Has("server_error")) return L.T("서버 문제로 멈춤", "Stopped: server problem");
+        return L.T("오류로 멈춤", "Stopped by an error");
     }
 
     private static void OnAssistant(TranscriptState s, JsonElement r, DateTime ts)
@@ -180,10 +196,19 @@ internal static partial class TranscriptParser
         if (Bool(r, "isApiErrorMessage"))
         {
             s.Pending.Clear();
-            s.SetBase(Activity.Idle, "⚠️", L.T("오류로 멈춤", "Stopped by an error"), ts);
-            s.Log(ts, "⚠️", L.T("API 오류로 멈춤", "Stopped by an API error"));
+            s.DoneUtc = default;
+            s.Stage = 0;
+            var why = msg.TryGetProperty("content", out var ec) && ec.ValueKind == JsonValueKind.Array
+                ? string.Join(" ", ec.EnumerateArray().Select(b => Str(b, "text")).Where(t => !string.IsNullOrWhiteSpace(t))) : "";
+            var stopped = FailText(Str(r, "error"), why);
+            s.SetBase(Activity.Failed, "⚠️", stopped, ts);
+            s.Log(ts, "⚠️", why.Length > 0 ? $"{stopped} — {ToolCatalog.Clip(Spaces().Replace(why, " "), 80)}" : stopped);
             return;
         }
+
+        // 지시 없이 다시 움직이는 경우(뒤에서 돌리던 일이 끝나 깨어남)도 새로 일하는 것으로 본다
+        s.DoneUtc = default;
+        if (s.Stage is 0 or 3) s.Stage = 1;
 
         bool hasToolUse = false;
         if (msg.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
@@ -238,6 +263,7 @@ internal static partial class TranscriptParser
                         }
                         var (act, icon) = ToolCatalog.Classify(name);
                         var text = ToolCatalog.Describe(name, input);
+                        if (act is Activity.Writing or Activity.Running or Activity.Delegating or Activity.Working) s.Stage = 2;
                         s.Pending[id] = new PendingTool(id, name, text, act, icon, ts);
                         s.Log(ts, icon, ToolCatalog.Detail(name, input));   // 기록에는 한글로 바꾸며 빠진 원래 설명도
                         break;
@@ -260,6 +286,8 @@ internal static partial class TranscriptParser
         if (!hasToolUse && stop is "end_turn" or "stop_sequence" or "max_tokens" or "refusal")
         {
             s.Pending.Clear();
+            s.DoneUtc = ts;
+            s.Stage = 3;
             s.SetBase(Activity.Idle, "☕", L.T("대기 중", "Standing by"), ts);
             var mid = Str(msg, "id");
             if (mid is null || mid != s.LastCompletedMessageId)
@@ -288,6 +316,17 @@ internal static partial class TranscriptParser
         try { t = TagBlock().Replace(raw.Length > 32768 ? raw[..32768] : raw, " "); }
         catch (RegexMatchTimeoutException) { t = raw; }
         t = Spaces().Replace(t, " ").Trim();
+        return t.Length == 0 ? null : t;
+    }
+
+    /// <summary>주입 태그 블록만 빼고 줄바꿈은 그대로 둔다(대화방용). 남는 게 없으면 null.</summary>
+    internal static string? CleanPromptLines(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string t;
+        try { t = TagBlock().Replace(raw.Length > 32768 ? raw[..32768] : raw, " "); }
+        catch (RegexMatchTimeoutException) { t = raw; }
+        t = t.Trim();
         return t.Length == 0 ? null : t;
     }
 

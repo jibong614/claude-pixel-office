@@ -49,6 +49,7 @@ public sealed class TranscriptWatcher : IDisposable
     private volatile bool _reparseNow;
     private CancellationTokenSource? _cts;
     private volatile string? _lastSnapshot;
+    private volatile Dictionary<string, string> _paths = new();   // 화면 스레드에서 읽으므로 고치지 않고 통째로 바꾼다
     private string? _lastBody;
 
     public TranscriptWatcher(string root) => _root = root;
@@ -57,6 +58,9 @@ public sealed class TranscriptWatcher : IDisposable
     public event Action<string>? SnapshotChanged;
 
     public string? LastSnapshot => _lastSnapshot;
+
+    /// <summary>세션의 기록 파일 경로. 목록에 있는 일반 세션이 아니면 null(화면이 보낸 ID 로 아무 파일이나 읽지 않게).</summary>
+    public string? TranscriptPathOf(string sid) => _paths.GetValueOrDefault(sid);
     public string Root => _root;
 
     /// <summary>Claude Code 설정 폴더(~/.claude, CLAUDE_CONFIG_DIR 이 있으면 그곳).</summary>
@@ -166,6 +170,10 @@ public sealed class TranscriptWatcher : IDisposable
                 if (!string.Equals(body, _lastBody, StringComparison.Ordinal))
                 {
                     _lastBody = body;
+                    var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var s in _states.Values)
+                        if (s.ParentId == null && !s.IsVirtual) paths[s.Id] = s.FilePath;
+                    _paths = paths;
                     _lastSnapshot = json;
                     SnapshotChanged?.Invoke(json);
                 }

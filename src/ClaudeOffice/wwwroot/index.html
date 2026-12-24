@@ -43,6 +43,7 @@
     </div>
     <!-- 영어 화면이면 office.js 가 data-en(글)·data-en-title·data-en-ph 로 바꾼다 -->
     <div class="hud-group hud-tools-group">
+      <button id="btnBox" title="결재함 (단축키: I) — 답을 기다리거나 일을 마친 직원" data-en-title="Inbox (Shortcut: I) — employees waiting for you or finished"><span class="px-icon px-doc"></span><span id="hudBoxCount" class="box-count" hidden></span></button>
       <button id="btnSearch" title="직원 빠른 검색 (단축키: /)" data-en-title="Quick search employees (Shortcut: /)"><span class="px-icon px-search"></span></button>
       <button id="btnPet" title="바탕화면 미니위젯 (단축키: M) — 직원을 바탕화면 구석에 꺼내 두고 실시간 모니터링" data-en-title="Desktop MiniWidget (Shortcut: M) — Pin employee to desktop corner for real-time monitoring"><span class="px-icon px-window"></span></button>
       <button id="btnCoins" class="hud-coins" title="상점 & 보관함 열기 (단축키: S)" data-en-title="Current Coins — open shop (Shortcut: S)"><span class="px-icon px-coin"></span> <span id="hudCoins">0</span></button>
@@ -53,8 +54,10 @@
         <button id="btnMore" title="더 많은 메뉴 (근무일지·업적·브로드캐스트 등)" data-en-title="More Options">⋯<span id="btnMoreNewsBadge" class="hud-more-badge" hidden></span></button>
         <div id="hudMoreMenu" class="hud-more-menu" hidden>
           <div class="more-sec-lbl" data-en="Work &amp; Views">💼 업무 &amp; 보기</div>
+          <button id="btnHire" class="more-item" type="button"><span class="m-icon">🧑‍💻</span> <span class="m-txt" data-en="New employee (new Claude)">새 직원 부르기 (새 Claude)</span></button>
           <button id="btnWidget" class="more-item" type="button"><span class="m-icon"><span class="px-icon px-doc"></span></span> <span class="m-txt" data-en="Compact list view (W)">목록형 작게 보기 (W)</span></button>
           <button id="btnToday" class="more-item" type="button"><span class="m-icon"><span class="px-icon px-chart"></span></span> <span class="m-txt" data-en="Work log (R)">근무 일지 (R)</span></button>
+          <button id="btnFind" class="more-item" type="button"><span class="m-icon"><span class="px-icon px-search"></span></span> <span class="m-txt" data-en="Search all chats (F)">모든 대화에서 찾기 (F)</span></button>
           <button id="btnBroadcast" class="more-item" type="button"><span class="m-icon"><span class="px-icon px-broadcast"></span></span> <span class="m-txt" data-en="Broadcast (B)">전체 브로드캐스트 (B)</span></button>
           <button id="btnAway" class="more-item" type="button"><span class="m-icon"><span class="px-icon px-moon"></span></span> <span class="m-txt" data-en="Toggle absent staff">퇴근 직원 표시</span></button>
           <div class="more-divider"></div>
@@ -93,6 +96,9 @@
     <div id="pTitle" class="dim"></div>
     <div class="pbar"><div id="pState" class="state"></div><button id="pFocusConsoleTop" class="mini btn-console-jump" title="이 직원의 터미널/VS Code 창으로 즉시 점프 (단축키: Alt+1~9)" data-en-title="Jump to this session's terminal/VS Code window (Alt+1~9)" data-en="⚡ Console Jump">⚡ 콘솔 점프</button><button id="pPet" class="mini" title="이 직원을 바탕화면 미니위젯 대표 직원으로 꺼내기" data-en-title="Pin this employee to Desktop MiniWidget" data-en="🪟 MiniWidget">🪟 미니위젯</button></div>
 
+    <button id="pChat" class="mini btn-chat" title="지난 지시와 답변을 이어 보고 바로 지시 (단축키: C)" data-en-title="Read past messages and reply (Shortcut: C)" data-en="💬 Open chat">💬 대화방 열기</button>
+    <button id="pHand" class="mini btn-chat" title="이 직원이 한 일을 다른 직원에게 이어서 시키기" data-en-title="Give this employee's work to another employee" data-en="➡️ Hand off work" hidden>➡️ 다른 직원에게 넘기기</button>
+
     <!-- 1) 휴대폰/PC 지시·승인 (기본 노출) -->
     <section id="pRemote" hidden>
       <h3 data-en="📱 Instruct & approve from the phone">📱 휴대폰 지시·승인</h3>
@@ -100,7 +106,7 @@
       <div id="rAsks"></div>
       <div id="rSayWrap">
         <textarea id="rSay" class="field" rows="3" maxlength="1000" placeholder="이 직원에게 보낼 지시 (같은 대화에서 이어서 일합니다)" data-en-ph="Instruction for this employee (continues in the same conversation)"></textarea>
-        <div class="rrow"><span id="rSaid" class="dim"></span><button id="rVoice" type="button" class="mini voice-btn" title="음성으로 지시하기 (Voice Prompt)" data-en-title="Voice-to-Prompt">🎙️</button><button id="rSend" class="mini" data-en="Send">보내기</button></div>
+        <div class="rrow"><span id="rSaid" class="dim"></span><button id="rQuick" type="button" class="mini" title="자주 쓰는 지시" data-en-title="Saved instructions">⭐</button><button id="rSched" type="button" class="mini" title="정한 시각에 보내기" data-en-title="Send at a set time">⏰</button><button id="rVoice" type="button" class="mini voice-btn" title="음성으로 지시하기 (Voice Prompt)" data-en-title="Voice-to-Prompt">🎙️</button><button id="rSend" class="mini" data-en="Send">보내기</button></div>
       </div>
       <div id="rReplyWrap" hidden>
         <div id="rReplyHead" class="dim"></div>
@@ -458,6 +464,88 @@
         <button type="button" id="cgWakeBtn" class="cg-wake-btn" data-en="🖥️ Go to Terminal Now (Copy)">🖥️ 지금 터미널로 이동 (클립보드 자동 복사)</button>
         <button type="button" id="cgCancelBtn" class="cg-close-btn" data-en="Close">닫기</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 📋 결재함: 나를 기다리는 직원 -->
+  <div id="inboxModal" class="modal" hidden>
+    <div class="mbox ib-box" role="dialog" aria-modal="true" aria-labelledby="ibTitle">
+      <div class="mhead">
+        <h2 id="ibTitle" data-en="📋 Inbox">📋 결재함</h2>
+        <button id="ibClose" class="close" title="닫기" data-en-title="Close">✕</button>
+      </div>
+      <div id="ibBody" class="ib-body"></div>
+      <div class="ib-bar"><button id="ibAll" class="mini" data-en="Mark all as reviewed" hidden>마친 일 모두 확인</button></div>
+    </div>
+  </div>
+
+  <!-- 💬 대화방 -->
+  <div id="findModal" class="modal" hidden>
+    <div class="mbox chat-box" role="dialog" aria-modal="true" aria-labelledby="findTitle">
+      <div class="mhead">
+        <h2 id="findTitle" data-en="🔎 Search all chats">🔎 모든 대화에서 찾기</h2>
+        <button id="findClose" class="close" title="닫기" data-en-title="Close">✕</button>
+      </div>
+      <div class="fd-bar">
+        <input id="findInput" class="field" type="search" maxlength="100" autocomplete="off" spellcheck="false" placeholder="지시와 답변에서 찾을 말" data-en-ph="Words in prompts and answers">
+        <div id="findStat" class="dim" data-en="Searches past conversations too, not just employees in the office">사무실에 없는 지난 대화까지 찾아요</div>
+      </div>
+      <div id="findList" class="fd-list"></div>
+    </div>
+  </div>
+  <div id="quickMenu" class="quick-menu" hidden></div>
+  <div id="chatModal" class="modal" hidden>
+    <div class="mbox chat-box" role="dialog" aria-modal="true" aria-labelledby="chatName">
+      <div class="mhead chat-head">
+        <div class="chat-who"><h2 id="chatName"></h2><div id="chatState" class="dim"></div></div>
+        <span id="chatFound" class="dim"></span>
+        <input id="chatSearch" class="field" type="search" maxlength="60" autocomplete="off" spellcheck="false" placeholder="대화에서 찾기" data-en-ph="Search this chat">
+        <button id="chatClose" class="close" title="닫기" data-en-title="Close">✕</button>
+      </div>
+      <div id="chatList" class="chat-list"></div>
+      <div id="chatBusy" class="chat-busy" hidden></div>
+      <div id="chatAsks" class="chat-asks"></div>
+      <div id="chatSay" class="chat-say">
+        <textarea id="chatInput" class="field" rows="2" maxlength="1000" placeholder="이 직원에게 보낼 지시 (Enter 보내기, Shift+Enter 줄바꿈)" data-en-ph="Message this employee (Enter to send, Shift+Enter for a new line)"></textarea>
+        <button id="chatQuick" type="button" class="mini" title="자주 쓰는 지시" data-en-title="Saved instructions">⭐</button>
+        <button id="chatSched" type="button" class="mini" title="정한 시각에 보내기" data-en-title="Send at a set time">⏰</button>
+        <button id="chatSend" class="mini go" data-en="Send">보내기</button>
+      </div>
+      <div id="chatSaid" class="chat-said dim"></div>
+    </div>
+  </div>
+
+  <div id="hireModal" class="modal" hidden>
+    <div class="mbox ib-box" role="dialog" aria-modal="true" aria-labelledby="hireName">
+      <div class="mhead">
+        <h2 id="hireName" data-en="🧑‍💻 New employee">🧑‍💻 새 직원 부르기</h2>
+        <button id="hireClose" class="close" title="닫기" data-en-title="Close">✕</button>
+      </div>
+      <div class="hf-body">
+        <label for="hireDir" data-en="Folder to work in">일할 폴더</label>
+        <div class="hire-dir"><select id="hireDir" class="field"></select><button id="hirePick" type="button" class="mini" data-en="Browse…">찾아보기</button></div>
+        <label for="hireText" data-en="First instruction (optional)">첫 지시 (비워도 됩니다)</label>
+        <textarea id="hireText" class="field" rows="5" maxlength="6000"></textarea>
+        <div class="dim hire-note" data-en="Opens Claude Code in a new window. The employee appears in the office once the conversation starts.">새 창에서 Claude Code를 열어요. 대화가 시작되면 사무실에 나타나요.</div>
+      </div>
+      <div class="ib-bar"><button id="hireSend" class="mini go" data-en="Open">부르기</button></div>
+    </div>
+  </div>
+  <div id="handModal" class="modal" hidden>
+    <div class="mbox ib-box" role="dialog" aria-modal="true" aria-labelledby="handName">
+      <div class="mhead">
+        <h2 id="handName"></h2>
+        <button id="handClose" class="close" title="닫기" data-en-title="Close">✕</button>
+      </div>
+      <div class="hf-body">
+        <label for="handTo" data-en="Who takes over">받을 직원</label>
+        <select id="handTo" class="field"></select>
+        <label for="handTask" data-en="What to do next">이어서 할 일</label>
+        <input id="handTask" class="field" type="text" maxlength="200" autocomplete="off" placeholder="비우면 하던 일을 이어서 진행합니다" data-en-ph="Leave empty to simply continue the work">
+        <label for="handCtx" data-en="What to pass on (you can edit it)">함께 넘길 내용 (고칠 수 있어요)</label>
+        <textarea id="handCtx" class="field" rows="9" maxlength="6000"></textarea>
+      </div>
+      <div class="ib-bar"><button id="handSend" class="mini go" data-en="Hand off">넘기기</button></div>
     </div>
   </div>
 
@@ -906,6 +994,6 @@
 
   <!-- QR 코드(휴대폰 보기 설정용) — qrcode-generator 1.4.4, MIT, Kazuhiko Arase -->
   <script src="vendor/qrcode.js"></script>
-  <script src="office.js?v=1.9.54"></script>
+  <script src="office.js?v=1.9.62"></script>
 </body>
 </html>

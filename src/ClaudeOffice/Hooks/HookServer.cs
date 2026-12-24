@@ -39,12 +39,20 @@ internal sealed class HookServer : IDisposable
     private readonly string? _logPath;
     private readonly object _logLock = new();
     private readonly CancellationTokenSource _cts = new();
-    private readonly SemaphoreSlim _connLimit = new(32, 32);
+    /// <summary>한꺼번에 처리하는 연결 수. 답을 오래 기다리는 원격 요청(지시 대기·승인)은 토큰을 확인한 뒤 여기서 뺀다.</summary>
+    internal const int MaxConnections = 32;
+    private readonly SemaphoreSlim _connLimit = new(MaxConnections, MaxConnections);
+    private readonly int _port;
     private TcpListener? _listener;
     private long _lastReceivedTicks;
 
     /// <param name="logPath">받은 이벤트를 한 줄씩 남길 파일(훅이 실제로 언제·무엇이 오는지 확인용). null이면 남기지 않는다.</param>
-    public HookServer(string? logPath) => _logPath = logPath;
+    public HookServer(string? logPath) : this(logPath, Port) { }
+
+    /// <summary>단위 시험용: 0 이면 빈 포트를 잡는다(BoundPort). 켜 둔 앱의 포트와 겹치지 않게.</summary>
+    internal HookServer(string? logPath, int port) { _logPath = logPath; _port = port; }
+
+    internal int BoundPort => ((IPEndPoint)_listener!.LocalEndpoint).Port;
 
     /// <summary>이벤트를 받을 때마다 수신 스레드에서 호출된다.</summary>
     public event Action<HookEvent>? Received;
@@ -79,7 +87,7 @@ internal sealed class HookServer : IDisposable
         try
         {
             // 다른 프로그램이 같은 포트를 겹쳐 잡지 못하게 한다(이벤트가 엉뚱한 곳으로 새지 않도록)
-            var l = new TcpListener(IPAddress.Loopback, Port) { ExclusiveAddressUse = true };
+            var l = new TcpListener(IPAddress.Loopback, _port) { ExclusiveAddressUse = true };
             l.Start();
             _listener = l;
             Listening = true;
@@ -125,8 +133,14 @@ internal sealed class HookServer : IDisposable
 
     private async Task HandleWithLimitAsync(TcpClient client, CancellationToken ct)
     {
-        try { await HandleAsync(client, ct); }
-        finally { try { _connLimit.Release(); } catch (ObjectDisposedException) { } }
+        int released = 0;
+        void Release()
+        {
+            if (Interlocked.Exchange(ref released, 1) != 0) return;
+            try { _connLimit.Release(); } catch (ObjectDisposedException) { }
+        }
+        try { await HandleAsync(client, Release, ct); }
+        finally { Release(); }
     }
 
     /// <summary>DNS Rebinding 방어: 로컬 루프백 Host 헤더만 허용한다.</summary>
@@ -151,7 +165,8 @@ internal sealed class HookServer : IDisposable
         return u.IsLoopback || u.Host.Equals("office.local", StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task HandleAsync(TcpClient client, CancellationToken ct)
+    /// <param name="releaseSlot">연결 한도에서 이 연결을 뺀다(두 번 불러도 한 번만).</param>
+    private async Task HandleAsync(TcpClient client, Action releaseSlot, CancellationToken ct)
     {
         using var _ = client;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -521,6 +536,9 @@ internal sealed class HookServer : IDisposable
 
             if (remote != null)
             {
+                // 여기까지 온 것은 토큰이 맞는 우리 훅이다. 쉬는 세션마다 지시 대기 연결을 하나씩 몇 시간이고 붙들고 있으므로,
+                // 한도에 넣어 두면 세션이 32개를 넘을 때 새 승인·알림 훅이 조용히 끊긴다(1.9.53·1.9.54)
+                if (remote is "listen" or "approve") releaseSlot();
                 await HandleRemoteAsync(stream, remote, body, ct);
                 return;
             }
@@ -561,7 +579,7 @@ internal sealed class HookServer : IDisposable
             try { gone.Cancel(); } catch (ObjectDisposedException) { }
         });
 
-        var reply = Remote is { } hub ? await hub.HandleAsync(kind, body, gone.Token) : [];
+        var reply = Remote is { } hub ? await hub.HandleAsync(kind, body, gone.Token, kind == "listen" ? OwnerOf(stream) : null) : [];
         if (gone.IsCancellationRequested) return;
         var head = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {reply.Length}\r\nConnection: close\r\n\r\n");
         await stream.WriteAsync(head, ct);
@@ -569,6 +587,9 @@ internal sealed class HookServer : IDisposable
         await stream.FlushAsync(ct);
         gone.Cancel();   // 끊김 감시도 끝낸다
     }
+
+    private static Func<bool>? OwnerOf(NetworkStream stream) =>
+        stream.Socket is { RemoteEndPoint: IPEndPoint client, LocalEndPoint: IPEndPoint server } ? HookOwner.OfConnection(client.Port, server.Port) : null;
 
     private void Log(HookEvent ev)
     {
