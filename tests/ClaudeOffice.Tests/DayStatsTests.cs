@@ -39,6 +39,14 @@ public class DayStatsTests
     }
 
     [Fact]
+    public void SystemNotice_IsNotPrompt_AndWaitingForItIsWork()
+    {
+        var s = Talk("a", Line("a", 0, true, "빌드해줘"), Line("a", 1, false, "m1"), Line("a", 6, true, "<task-notification>끝</task-notification>"), Line("a", 7, false, "m2"));
+        var days = s.Today.GetRange(DateTime.Now.Date.AddDays(-1), DateTime.Now.Date).ToList();
+        Assert.Equal((1, 7 * 60_000L), (days.Sum(b => b.Prompts), days.Sum(b => b.WorkMs)));
+    }
+
+    [Fact]
     public void WorkAcrossMidnight_IsCounted()
     {
         var stats = new DayStats();

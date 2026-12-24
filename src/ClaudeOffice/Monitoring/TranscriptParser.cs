@@ -73,10 +73,12 @@ internal static partial class TranscriptParser
             case "custom-title": s.CustomTitle = Str(r, "customTitle") ?? s.CustomTitle; return;
             case "ai-title": s.AiTitle = Str(r, "aiTitle") ?? s.AiTitle; return;
             case "agent-name": s.AgentName = Str(r, "agentName") ?? s.AgentName; return;
-            case "last-prompt": if (!s.LastPromptFromPhone) s.LastPrompt = CleanPrompt(Str(r, "lastPrompt")) ?? s.LastPrompt; return;
+            case "last-prompt": if (!s.LastPromptFromPhone && !s.LastPromptBetween) s.LastPrompt = CleanPrompt(Str(r, "lastPrompt")) ?? s.LastPrompt; return;
             case "user": Common(s, r, ts); s.Count(r, type, ts); OnUser(s, r, ts); return;
             case "assistant": Common(s, r, ts); s.Count(r, type, ts); OnAssistant(s, r, ts); return;
+            case "attachment" when Between(r) is { } said: Common(s, r, ts); s.Count(r, "user", ts); OnBetween(s, said, ts); return;
             case "system": OnSystem(s, r, ts); return;
+            case "queue-operation": BackEnded(s, Str(r, "content"), ts); return;   // 뒤에서 돌리던 일이 끝난 신호는 이 줄로 먼저 온다
         }
     }
 
@@ -84,9 +86,25 @@ internal static partial class TranscriptParser
     {
         s.Seen = true;
         if (ts > s.LastEventUtc) s.LastEventUtc = ts;
+        CountJob(s, ts);
         s.Cwd = Str(r, "cwd") ?? s.Cwd;
         s.Entrypoint = Str(r, "entrypoint") ?? s.Entrypoint;
         s.GitBranch = Str(r, "gitBranch") ?? s.GitBranch;
+    }
+
+    internal static readonly TimeSpan JobGap = TimeSpan.FromMinutes(30);   // 근무 일지(DayStats)와 같은 기준
+
+    /// <summary>
+    /// 지시 하나에 걸린 시간은 지시부터 답까지지만, 그 사이 쉰 것은 뺀다: 30분 넘게 조용했거나(승인 창을 두고 퇴근, PC 절전),
+    /// 답을 마치고 쉬다가 알림을 받고 다시 깨어난 때. 뒤에서 돌린 일을 기다린 것은 쉰 것이 아니다.
+    /// </summary>
+    private static void CountJob(TranscriptState s, DateTime ts)
+    {
+        if (s.JobUtc == default || ts <= s.JobAtUtc) return;
+        var gap = ts - s.JobAtUtc;
+        bool rested = s.DoneUtc != default && s.JobAtUtc <= s.DoneUtc && s.Back.Count == 0 && s.BackEndUtc < s.DoneUtc;   // 깨어난 뒤 첫 답까지는 일한 것
+        if (rested || gap > JobGap) s.JobUtc += gap;
+        s.JobAtUtc = ts;
     }
 
     private static void OnUser(TranscriptState s, JsonElement r, DateTime ts)
@@ -126,6 +144,8 @@ internal static partial class TranscriptParser
                                        || body.Contains("rejected", StringComparison.OrdinalIgnoreCase);
                         s.Log(ts, rejected ? "🚫" : "❌", $"{p.Text} — {(phone ? L.T("휴대폰에서 거절", "denied from the phone") : rejected ? L.T("거절됨", "rejected") : L.T("실패", "failed"))}");
                     }
+                    else if (p.File is { Length: > 0 } file) NoteChange(s, file, r, ts);
+                    else NoteBack(s, p, r, ts);
                     break;
                 case "text":
                     OnPrompt(s, Str(b, "text"), ts);
@@ -138,10 +158,42 @@ internal static partial class TranscriptParser
             s.SetBase(Activity.Thinking, "💭", L.T("생각 중", "Thinking"), ts);
     }
 
+    /// <summary>
+    /// 직원이 일하는 중에 사람이 끼워 넣은 말이면 그 글, 아니면 null. 보통 지시와 달리 user 줄이 아니라 queued_command 첨부로만 남는다.
+    /// 뒤에서 돌던 일의 알림이나 다른 직원이 보낸 말도 같은 모양으로 오므로 보낸 이(origin)를 본다.
+    /// </summary>
+    internal static string? Between(JsonElement r)
+    {
+        if (Str(r, "type") != "attachment" || Bool(r, "isMeta") || !r.TryGetProperty("attachment", out var a) || a.ValueKind != JsonValueKind.Object
+            || Str(a, "type") != "queued_command" || Str(a, "commandMode") is { } mode && mode != "prompt" || Bool(a, "isMeta")
+            || a.TryGetProperty("origin", out var from) && from.ValueKind == JsonValueKind.Object && Str(from, "kind") is { } kind && kind != "human"
+            || !a.TryGetProperty("prompt", out var p)) return null;
+        var text = p.ValueKind == JsonValueKind.String ? p.GetString()
+            : p.ValueKind == JsonValueKind.Array ? string.Join("\n", p.EnumerateArray().Where(b => Str(b, "type") == "text").Select(b => Str(b, "text"))) : null;
+        return string.IsNullOrWhiteSpace(text) || CleanPrompt(text) is null ? null : text;   // 그림만 보냈거나 태그만 있음
+    }
+
+    /// <summary>하던 일에 보탠 말 — 마지막 지시로 보여 주되 진행 단계와 고친 파일은 이어 간다.</summary>
+    private static void OnBetween(TranscriptState s, string raw, DateTime ts)
+    {
+        if (s.DoneUtc != default || s.Stage == 0) OnPrompt(s, raw, ts);   // 일이 끝난 뒤에 닿았으면 새 지시
+        else if (CleanPrompt(raw) is { } clean)
+        {
+            CheckSecret(s, raw);
+            s.LastPrompt = clean;
+            s.LastPromptFromPhone = false;
+            s.Prompts++;
+            s.Ask = null;
+            s.Log(ts, "📨", L.T("하는 중에 보탠 말: ", "Added while working: ") + ToolCatalog.Clip(clean, 60));
+        }
+        s.LastPromptBetween = true;
+    }
+
     private static void OnPrompt(TranscriptState s, string? raw, DateTime ts)
     {
         if (string.IsNullOrWhiteSpace(raw)) return;
         CheckSecret(s, raw);
+        BackEnded(s, raw, ts);
 
         if (raw.TrimStart().StartsWith("[Request interrupted", StringComparison.Ordinal))
         {
@@ -158,9 +210,12 @@ internal static partial class TranscriptParser
         {
             s.LastPrompt = "📱 " + ToolCatalog.Clip(Spaces().Replace(fromPhone, " "), 300);
             s.LastPromptFromPhone = true;
+            s.LastPromptBetween = false;
             s.Prompts++;
             s.DoneUtc = default;
             s.Stage = 1;
+            s.PlanOld = s.FromPlan;
+            StartChanges(s, ts);
             s.SetBase(Activity.Thinking, "💭", L.T("생각 중", "Thinking"), ts);
             s.Log(ts, "📱", L.T("휴대폰 지시: ", "From the phone: ") + ToolCatalog.Clip(fromPhone, 60));
             return;
@@ -170,10 +225,12 @@ internal static partial class TranscriptParser
         if (clean is null) return;   // 슬래시 명령·시스템 알림처럼 태그만 있는 메시지
 
         s.LastPrompt = clean;
-        s.LastPromptFromPhone = false;
+        s.LastPromptFromPhone = s.LastPromptBetween = false;
         s.Prompts++;
         s.DoneUtc = default;
         s.Stage = 1;
+        s.PlanOld = s.FromPlan;
+        StartChanges(s, ts);
         s.SetBase(Activity.Thinking, "💭", L.T("생각 중", "Thinking"), ts);
         s.Log(ts, "📨", L.T("지시: ", "Prompt: ") + ToolCatalog.Clip(clean, 60));
     }
@@ -236,6 +293,7 @@ internal static partial class TranscriptParser
                         {
                             s.SetBase(Activity.Talking, "💬", L.T("답변 쓰는 중", "Writing an answer"), ts);
                             s.LastReply = ToolCatalog.ClipMultiline(ansTxt.Trim(), 1200);
+                            s.Ask = AskOf(ansTxt);
                             CheckSecret(s, ansTxt);
                         }
                         break;
@@ -243,6 +301,8 @@ internal static partial class TranscriptParser
                     case "tool_use":
                     {
                         hasToolUse = true;
+                        s.ToolCalls++;
+                        s.Ask = null;   // 답 하나가 여러 줄로 나뉘어 오므로 줄마다 지우면 안 된다
                         var name = Str(b, "name") ?? "도구";
                         var id = Str(b, "id") ?? Guid.NewGuid().ToString("N");
                         var input = b.TryGetProperty("input", out var inp) ? inp : default;
@@ -261,14 +321,16 @@ internal static partial class TranscriptParser
                                         list.Add(new TodoItem(ToolCatalog.Clip(itemContent, 80), status));
                                 }
                                 if (list.Count > 0)
-                                    s.Todos = list;
+                                    (s.Todos, s.FromPlan, s.PlanOld) = (list, false, false);
                             }
                         }
+                        if (name is "TaskStop" or "KillShell" && (Str(input, "task_id") ?? Str(input, "shell_id")) is { } stopped) s.Back.Remove(stopped);
                         var (act, icon) = ToolCatalog.Classify(name);
                         var text = ToolCatalog.Describe(name, input);
+                        string? step = name == ToolCatalog.PlanTool ? ApplyPlan(s, input) : null;
                         if (act is Activity.Writing or Activity.Running or Activity.Delegating or Activity.Working) s.Stage = 2;
-                        s.Pending[id] = new PendingTool(id, name, text, act, icon, ts);
-                        s.Log(ts, icon, ToolCatalog.Detail(name, input));   // 기록에는 한글로 바꾸며 빠진 원래 설명도
+                        s.Pending[id] = new PendingTool(id, name, text, act, icon, ts, ToolCatalog.IsEditTool(name) ? Str(input, "file_path") ?? Str(input, "notebook_path") : null);
+                        s.Log(ts, icon, step ?? ToolCatalog.Detail(name, input));   // 기록에는 한글로 바꾸며 빠진 원래 설명도
                         break;
                     }
 
@@ -291,6 +353,9 @@ internal static partial class TranscriptParser
             s.Pending.Clear();
             s.DoneUtc = ts;
             s.Stage = 3;
+            // 마지막 단계만 남긴 채 답을 마쳤으면 그 단계도 끝난 것(마지막에는 따로 갱신하지 않는다). 더 남았으면 그대로 둔다
+            if (s is { FromPlan: true, PlanOld: false, Todos: { Count: > 0 } plan } && plan[^1].Status == "in_progress" && plan.SkipLast(1).All(x => x.Status == "completed"))
+                s.Todos = [.. plan.SkipLast(1), plan[^1] with { Status = "completed" }];
             s.SetBase(Activity.Idle, "☕", L.T("대기 중", "Standing by"), ts);
             var mid = Str(msg, "id");
             s.Finished?.Add(new FinishItem(s.Prompts, mid, ts, s.LastPrompt, s.LastReply, null));
@@ -301,6 +366,140 @@ internal static partial class TranscriptParser
                 s.Log(ts, "✅", L.T("응답 완료", "Reply finished") + summary);
             }
         }
+    }
+
+    private const int AskMax = 160;
+
+    /// <summary>
+    /// 답의 마지막 줄에서 묻고 있으면 그 말을 앞 문장과 함께(길면 물음에 가까운 것부터) 그대로 돌려준다. 아니면 null.
+    /// 물음표가 없으면 "알려 주세요"·"정해 주세요"처럼 답을 달라는 말만 — "필요하면 말씀해 주세요" 같은 인사말은 뺀다.
+    /// </summary>
+    internal static string? AskOf(string text)
+    {
+        var last = text.TrimEnd().Split('\n')[^1].Trim();
+        if (last.Length == 0 || last[0] == '|' || last.StartsWith("```", StringComparison.Ordinal)) return null;
+        last = AskMarks().Replace(last, "").Trim();
+        var parts = SentenceEnds().Split(last);
+        int at = Array.FindLastIndex(parts, Asks);
+        if (at < 0 || at < parts.Length - 3) return null;   // 물음 뒤에 한두 마디 덧붙인 것까지("고칠까요? 다른 것은 건드리지 않습니다.")
+        var said = string.Join(" ", parts[at..]);
+        for (int i = at - 1; i >= 0 && said.Length + parts[i].Length < AskMax; i--) said = parts[i] + " " + said;
+        return ToolCatalog.Clip(said, AskMax + 40);
+
+        static bool Asks(string x)
+        {
+            x = x.TrimEnd(' ', '"', '”', '\'', '’', ')', ']');
+            return x.EndsWith('?') || x.EndsWith('？') || AskPlease().IsMatch(x) && !AskPolite().IsMatch(x);
+        }
+    }
+
+    [GeneratedRegex(@"\*\*|__|`|^(?:[-*>]\s+|#+\s+)")] private static partial Regex AskMarks();
+    [GeneratedRegex(@"(?<=[.!?？。])\s+(?=\D)")] private static partial Regex SentenceEnds();
+    [GeneratedRegex(@"(?:알려|정해|골라|선택해|답해)\s?(?:주세요|주십시오)[.!]?$")] private static partial Regex AskPlease();
+    [GeneratedRegex(@"면[,\s]")] private static partial Regex AskPolite();
+
+    /// <summary>도구를 뒤에서 돌려 놓았으면(명령·인턴) 적어 둔다. 인턴의 기록에는 끝 신호가 없어 직원 것만.</summary>
+    private static void NoteBack(TranscriptState s, PendingTool p, JsonElement r, DateTime ts)
+    {
+        if (s.ParentId != null || !r.TryGetProperty("toolUseResult", out var res) || res.ValueKind != JsonValueKind.Object) return;
+        if (Str(res, "backgroundTaskId") is { Length: > 0 } id) s.Back[id] = new BackTask(id, false, p.Text, ts, s.ToolCalls);
+        else if (Bool(res, "isAsync") && Str(res, "agentId") is { Length: > 0 } agent) s.Back[agent] = new BackTask(agent, true, p.Text, ts, s.ToolCalls);
+    }
+
+    /// <summary>뒤에서 돌리던 일이 끝났다는 알림이면 목록에서 뺀다. 이미 답을 마친 뒤라면 곧 깨어나 결과를 보고 이어서 일한다.</summary>
+    private static void BackEnded(TranscriptState s, string? raw, DateTime ts)
+    {
+        if (s.Back.Count == 0 || raw is null || !raw.Contains("<task-notification>", StringComparison.Ordinal)) return;
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(raw, "<task-id>([^<]+)</task-id>"))
+            if (s.Back.Remove(m.Groups[1].Value) && s.DoneUtc != default) s.BackEndUtc = ts;
+    }
+
+    /// <summary>새 지시를 받으면 고친 파일을 처음부터 다시 센다.</summary>
+    private static void StartChanges(TranscriptState s, DateTime ts)
+    {
+        s.Changed.Clear();
+        s.PromptUtc = s.JobUtc = s.JobAtUtc = ts;
+        s.Ask = null;
+    }
+
+    /// <summary>파일 하나를 고친 결과를 적는다. 줄 수는 기록에 있는 것(structuredPatch)만 쓰고, 없으면 모르는 채로 둔다.</summary>
+    private static void NoteChange(TranscriptState s, string file, JsonElement r, DateTime ts)
+    {
+        file = file.Replace('/', '\\');
+        if (file.Contains(@"\Local\Temp\", StringComparison.OrdinalIgnoreCase)) return;   // 잠깐 쓰고 버리는 파일
+        int? add = null, del = null;
+        bool isNew = false;
+        if (r.TryGetProperty("toolUseResult", out var res) && res.ValueKind == JsonValueKind.Object)
+        {
+            isNew = Str(res, "type") == "create";
+            if (isNew && Str(res, "content") is { } body)
+                (add, del) = (body.Length == 0 ? 0 : body.TrimEnd('\n').Count(c => c == '\n') + 1, 0);
+            else if (res.TryGetProperty("structuredPatch", out var hunks) && hunks.ValueKind == JsonValueKind.Array)
+            {
+                (add, del) = (0, 0);
+                foreach (var h in hunks.EnumerateArray())
+                    if (h.ValueKind == JsonValueKind.Object && h.TryGetProperty("lines", out var lines) && lines.ValueKind == JsonValueKind.Array)
+                        foreach (var l in lines.EnumerateArray())
+                            if (l.ValueKind == JsonValueKind.String && l.GetString() is { Length: > 0 } t)
+                            {
+                                if (t[0] == '+') add++;
+                                else if (t[0] == '-') del++;
+                            }
+            }
+        }
+        AddChange(s.Changed, new ChangedFile(file, add, del, isNew, ts));
+    }
+
+    /// <summary>같은 파일을 여러 번 고쳤으면 한 줄로 합친다.</summary>
+    internal static void AddChange(List<ChangedFile> list, ChangedFile c)
+    {
+        int i = list.FindIndex(x => x.Path.Equals(c.Path, StringComparison.OrdinalIgnoreCase));
+        if (i < 0) { list.Add(c); return; }
+        var old = list[i];
+        list[i] = old with
+        {
+            Added = old.Added is null && c.Added is null ? null : (old.Added ?? 0) + (c.Added ?? 0),
+            Removed = old.Removed is null && c.Removed is null ? null : (old.Removed ?? 0) + (c.Removed ?? 0),
+            IsNew = old.IsNew || c.IsNew,
+            Utc = c.Utc > old.Utc ? c.Utc : old.Utc,
+        };
+    }
+
+    /// <summary>
+    /// 계획(update_plan)을 할 일 목록에 옮긴다. 세 가지 모양: items(목록을 통째로 바꿈) · advance(하던 단계를 끝내고 다음으로) ·
+    /// done/start(번호로 끝내고 시작 — 1부터). 실제 기록의 도구 답("step 2 of 4 is in progress") 513개와 대조해 맞춘 규칙이다.
+    /// 최근 작업에 남길 글을 돌려준다(앞부분을 못 읽어 계획을 모르면 null).
+    /// </summary>
+    private static string? ApplyPlan(TranscriptState s, JsonElement input)
+    {
+        if (input.ValueKind != JsonValueKind.Object) return null;
+        List<TodoItem> list;
+        bool fresh = input.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array;
+        if (fresh)
+        {
+            list = [.. items.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && !string.IsNullOrWhiteSpace(Str(x, "content")))
+                .Select(x => new TodoItem(ToolCatalog.Clip(Str(x, "content")!, 80), Str(x, "status") ?? "pending"))];
+            if (list.Count == 0) return null;
+        }
+        else
+        {
+            if (!s.FromPlan || s.Todos is null) return null;
+            list = [.. s.Todos];
+            void Mark(int i, string status) { if (i >= 0 && i < list.Count) list[i] = list[i] with { Status = status }; }
+            if (Bool(input, "advance"))
+            {
+                Mark(list.FindIndex(x => x.Status == "in_progress"), "completed");
+                Mark(list.FindIndex(x => x.Status == "pending"), "in_progress");
+            }
+            if (input.TryGetProperty("done", out var done) && done.ValueKind == JsonValueKind.Array)
+                foreach (var d in done.EnumerateArray())
+                    if (d.ValueKind == JsonValueKind.Number && d.TryGetInt32(out var n)) Mark(n - 1, "completed");
+            if (input.TryGetProperty("start", out var start) && start.ValueKind == JsonValueKind.Number && start.TryGetInt32(out var m)) Mark(m - 1, "in_progress");
+        }
+        (s.Todos, s.FromPlan, s.PlanOld) = (list, true, false);
+        if (fresh) return L.T($"계획 세움: {list.Count}단계", $"Planned {list.Count} steps");
+        var now = list.FindLast(x => x.Status == "in_progress");
+        return now is null ? L.T("계획 갱신", "Plan updated") : L.T($"다음 단계: {now.Content}", $"Next step: {now.Content}");
     }
 
     private static void OnSystem(TranscriptState s, JsonElement r, DateTime ts)

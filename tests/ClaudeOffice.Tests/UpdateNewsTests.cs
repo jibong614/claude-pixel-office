@@ -22,4 +22,15 @@ public class UpdateNewsTests
         Assert.Equal(news.OrderByDescending(n => Version.Parse(n.Item1)), news);
         Assert.Equal(news.Count, news.Distinct().Count());
     }
+
+    /// <summary>frame 은 1초에 수십 번 불린다 — 거기서 준비 함수를 부르면 클릭 처리기가 끝없이 쌓인다(1.9.29~1.9.88 에 있던 일).</summary>
+    [Fact]
+    public void FrameLoop_DoesNotSetThingsUp()
+    {
+        var js = Read("src/ClaudeOffice/wwwroot/office.js").ReplaceLineEndings("\n");
+        var body = Regex.Match(js, @"\nfunction frame\(ts\) \{[^\n]*\n.*?\n\}\n", RegexOptions.Singleline).Value;
+        Assert.Contains("requestAnimationFrame(frame)", body);
+        Assert.DoesNotMatch(@"\binit[A-Z]\w*\(|addEventListener|new MutationObserver|setInterval\(", body);
+        Assert.Single(Regex.Matches(js, @"(?m)^\s*initUpdateNews\(\);"));
+    }
 }

@@ -16,6 +16,33 @@ public class HeldAndLauncherTests : IDisposable
     public void Dispose() { RemoteHub.InstalledForTest = null; Directory.Delete(_dir, true); }
 
     [Fact]
+    public void Broadcast_GoesOnlyToPickedEmployeesWhoAreIn()
+    {
+        const string snap = """{"sessions":[{"id":"a","act":"idle"},{"id":"b","act":"thinking"},{"id":"c","act":"away"},{"id":"mcp_x","act":"idle","entry":"deepseek"}]}""";
+        static List<(string Sid, string? Entry)> To(string msg, string? snapshot)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(msg);
+            return RemoteHub.BroadcastTargets(doc.RootElement, snapshot);
+        }
+        Assert.Equal([("a", null), ("mcp_x", "deepseek")], To("""{"sids":["mcp_x","a","c","gone","a"]}""", snap));
+        Assert.Empty(To("""{"sids":[]}""", snap));
+        Assert.Empty(To("""{"text":"옛 화면"}""", snap));   // 고른 목록이 없으면 모두에게 보내지 않는다
+        Assert.Empty(To("""{"sids":["a"]}""", null));
+    }
+
+    [Fact]
+    public async Task Held_RefusesSixth_AndKeepsFirstFive()
+    {
+        var hub = new RemoteHub(LogFile);
+        for (int i = 1; i <= RemoteHub.MaxQueued; i++) Assert.True(hub.SayFromPc("s6", "지시 " + i));
+        Assert.False(hub.SayFromPc("s6", "넘치는 지시"));
+        var got = Encoding.UTF8.GetString(await hub.HandleAsync("listen", Hook("s6"), default).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Contains("지시 1", got);
+        Assert.Contains("지시 5", got);
+        Assert.DoesNotContain("넘치는", got);
+    }
+
+    [Fact]
     public async Task Held_SurvivesRestart_WordForWord_AndIsDeliveredOnce()
     {
         var text = "첫 줄\n둘째 줄 token=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";

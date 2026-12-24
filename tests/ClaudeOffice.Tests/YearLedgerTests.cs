@@ -79,6 +79,38 @@ public sealed class YearLedgerTests : IDisposable
         Assert.Equal((2, 1), (d.Prompts, d.Night));
     }
 
+    [Theory]   // 2026-12-21 = 월요일
+    [InlineData("2026-12-23", 3, 3, "2026-12-21", "2026-12-22", "2026-12-23")]
+    [InlineData("2026-12-24", 3, 3, "2026-12-21", "2026-12-22", "2026-12-23")]                 // 오늘은 아직
+    [InlineData("2026-12-25", 0, 3, "2026-12-21", "2026-12-22", "2026-12-23")]                 // 목요일을 쉼
+    [InlineData("2026-12-21", 2, 2, "2026-12-18", "2026-12-21")]                               // 주말은 쉬어도 이어짐
+    [InlineData("2026-12-21", 3, 3, "2026-12-18", "2026-12-19", "2026-12-21")]                 // 토요일에 일하면 하루로 셈
+    [InlineData("2026-12-22", 1, 2, "2026-12-17", "2026-12-18", "2026-12-22")]                 // 월요일을 쉼
+    [InlineData("2026-12-21", 0, 0)]
+    public void 연속_출근(string today, int count, int best, params string[] days) =>
+        Assert.Equal(new StreakDto(count, best, days.LastOrDefault()), YearLedger.StreakOf(days.Reverse(), DateTime.Parse(today)));
+
+    [Fact]
+    public void 직원별_누적은_날이_바뀌고_기록이_지워져도_쌓인다()
+    {
+        Append("a", User("a", 0, "일"), Ai("a", 5, "m1", 1, tool: true), User("a", 24 * 60, "다음 날"), Ai("a", 24 * 60 + 10, "m2", 1, tool: true));
+        Append("b", User("b", 0, "다른 직원"));
+        new YearLedger(Book).Update(Root);
+        File.Delete(PathOf("a"));
+
+        var later = new YearLedger(Book);
+        Assert.Empty(later.Careers);
+        Assert.Null(later.Streak);
+        later.Preload();
+        Assert.Equal(new CareerDto(15 * 60_000L, 2, 0, 2), later.Careers["a"]);
+
+        var s = new TranscriptState("a.jsonl", "a", null) { StartedUtc = DateTime.UtcNow, FileWriteUtc = DateTime.UtcNow };
+        TranscriptParser.Apply(s, System.Text.Encoding.UTF8.GetBytes(User("a", (DateTime.Now - Noon).TotalMinutes, "지금")));
+        using var doc = JsonDocument.Parse(SnapshotBuilder.Build([s], DateTime.UtcNow, TimeSpan.FromHours(12), ledger: later));
+        Assert.Equal(2, doc.RootElement.GetProperty("sessions")[0].GetProperty("career").GetProperty("prompts").GetInt32());
+        Assert.Equal(later.Streak!.Last, doc.RootElement.GetProperty("streak").GetProperty("last").GetString());
+    }
+
     [Fact]
     public void 깨진_장부는_남겨_두고_새로_센다()
     {

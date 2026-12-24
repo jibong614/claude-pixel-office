@@ -139,6 +139,8 @@ internal static class AiPlatformManager
 
     private static string GetConfiguredStatePath()
     {
+        if (Environment.GetEnvironmentVariable("CLAUDEOFFICE_DATA_DIR") is { Length: > 0 } test)
+            return Path.Combine(test, "configured_ai_platforms.json");   // 시험할 때 실제 목록을 읽거나 바꾸지 않게
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return Path.Combine(local, "ClaudePixelOffice", "configured_ai_platforms.json");
     }
@@ -410,6 +412,16 @@ internal static class AiPlatformManager
         }
     }
 
+    /// <summary>다 쓴 임시 파일을 제자리에 놓는다. 백신 등이 그 파일을 잠깐 잡고 있으면 조금 기다렸다 다시 한다(모두 약 0.5초).</summary>
+    private static void SwapIn(string tmp, string path)
+    {
+        for (int i = 0; ; i++)
+        {
+            try { File.Move(tmp, path, overwrite: true); return; }
+            catch (Exception ex) when (i < 5 && (ex is IOException || ex is UnauthorizedAccessException)) { Thread.Sleep(30 * (i + 1)); }
+        }
+    }
+
     public static bool ConfigureMcpUrlFile(string path, string url)
     {
         if (!IsAllowedConfigPath(path)) return false;
@@ -453,7 +465,7 @@ internal static class AiPlatformManager
 
             var tmp = path + ".tmp";
             File.WriteAllText(tmp, root.ToJsonString(WriteOptions), new UTF8Encoding(false));
-            File.Move(tmp, path, overwrite: true);
+            SwapIn(tmp, path);
             return true;
         }
         catch (Exception ex)
@@ -510,7 +522,7 @@ internal static class AiPlatformManager
 
             var tmp = path + ".tmp";
             File.WriteAllText(tmp, root.ToJsonString(WriteOptions), new UTF8Encoding(false));
-            File.Move(tmp, path, overwrite: true);
+            SwapIn(tmp, path);
             return true;
         }
         catch (Exception ex)
@@ -535,7 +547,7 @@ internal static class AiPlatformManager
                 {
                     var tmp = path + ".tmp";
                     File.WriteAllText(tmp, root.ToJsonString(WriteOptions), new UTF8Encoding(false));
-                    File.Move(tmp, path, overwrite: true);
+                    SwapIn(tmp, path);
                     return true;
                 }
             }

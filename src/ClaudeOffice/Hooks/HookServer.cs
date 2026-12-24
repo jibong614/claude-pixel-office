@@ -69,6 +69,10 @@ internal sealed class HookServer : IDisposable
         McpUpdated?.Invoke(new McpUpdateEvent(projectName, sessionName, status, message, detail, DateTime.UtcNow, ai ?? "claude-desktop"));
     }
 
+    /// <summary>연결해 둔 AI 를 자리에 앉힌다. 소식이 온 것이 아니므로 한 일·답·활동 시각을 남기지 않는다.</summary>
+    public void SeatAi(string ai, string name) =>
+        McpUpdated?.Invoke(new McpUpdateEvent(ai.ToUpperInvariant() + " Studio", name, "idle", null, null, DateTime.UtcNow, ai, SeatOnly: true));
+
     /// <summary>MCP office_get_status 도구 요청 시 돌려줄 현재 사무실 상태 요약 JSON 제공자.</summary>
     public Func<string>? OfficeSummaryProvider { get; set; }
 
@@ -622,4 +626,5 @@ internal sealed record McpUpdateEvent(
     string? Message,
     string? Detail,
     DateTime Utc,
-    string? AiProvider = "claude-desktop");
+    string? AiProvider = "claude-desktop",
+    bool SeatOnly = false);   // 연결해 둔 AI 를 자리에만 앉힌다 — 일한 소식이 아니다

@@ -31,6 +31,18 @@ public class ToolCatalogTests
     }
 
     [Theory]
+    [InlineData("mcp__Claude_Browser__browser_batch", Activity.Browsing, "브라우저로 확인하는 중")]
+    [InlineData("mcp__computer-use__computer_batch", Activity.Running, "PC 화면을 보며 조작하는 중")]
+    [InlineData("mcp__ccd_turn__update_plan", Activity.Planning, "할 일 정리 중")]
+    [InlineData("mcp__claude_ai_Claude_Docs__update", Activity.Working, "Claude Docs 쓰는 중")]
+    [InlineData("mcp__0f0f0f0f-1111-4222-8333-444444444444__read", Activity.Working, "외부 도구 쓰는 중")]
+    public void ConnectedTools_AreDescribedInPlainWords(string tool, Activity act, string text)
+    {
+        Assert.Equal(act, ToolCatalog.Classify(tool).Activity);
+        Assert.Equal(text, ToolCatalog.Describe(tool, default));
+    }
+
+    [Theory]
     [InlineData("Edit", true)]
     [InlineData("MultiEdit", true)]
     [InlineData("Write", true)]

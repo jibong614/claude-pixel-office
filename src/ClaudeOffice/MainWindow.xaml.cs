@@ -284,6 +284,13 @@ public partial class MainWindow : Window
         }
         _cloud.SetLanguage(L.Code);   // 휴대폰도 PC와 같은 언어로
         _cloud.Start();
+        if (!App.DemoMode)
+        {
+            _watcher.Ledger = _year;
+            _watcher.Habits = _habits;
+            _ = Task.Run(_year.Preload);
+            _ = Task.Run(_habits.Preload);
+        }
         _watcher.Start();
         StartYearLedger();
         EnsureConfiguredAiPlatformsClockedIn();
@@ -346,7 +353,11 @@ public partial class MainWindow : Window
     private void SayFromScreen(string sid, string text, int max)
     {
         var entry = SnapshotValue(sid, "entry");
-        _remote.SayFromPc(sid, text, max, entry);
+        if (!_remote.SayFromPc(sid, text, max, entry))
+        {
+            PostChat(new { type = "toast", icon = "⚠️", duration = 5000, msg = L.T("밀린 지시가 5개라 더 맡지 못했어요. 전달된 뒤에 다시 보내 주세요", "Already holding 5 instructions. Send it again after they are delivered") });
+            return;
+        }
         if (!sid.StartsWith("mcp_")) return;
         _remote.RegisterMcpSession(sid, entry);
         _watcher.ApplyVirtualInstruction(sid, text);
@@ -1198,24 +1209,32 @@ public partial class MainWindow : Window
     }
 
     private readonly YearLedger _year = new(Path.Combine(App.DataDir, "year.json"));
+    private readonly Habits _habits = new(Path.Combine(App.DataDir, "habits.json"));
     private System.Windows.Threading.DispatcherTimer? _yearTimer;
 
     /// <summary>연말 결산 장부를 새로 고친다. show 면 결과를 본창에 보낸다.</summary>
     private async Task UpdateYearAsync(bool show)
     {
         YearSum? sum = null;
-        try { sum = await Task.Run(() => _year.Update(_watcher.Root)); }
+        try
+        {
+            sum = await Task.Run(() => _year.Update(_watcher.Root));
+            if (!show) await Task.Run(() => _habits.Update(_watcher.Root));
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         if (show) PostChat(new { type = "year", days = sum?.Days, talks = sum?.Talks });
     }
 
-    /// <summary>창을 열지 않아도 하루 몇 번 적는다 — Claude Code 가 지우기 전에. 켠 직후는 바쁘니 3분 뒤부터.</summary>
+    /// <summary>
+    /// 창을 열지 않아도 적는다 — Claude Code 가 지우기 전에, 그리고 직원 레벨이 따라오게. 켠 직후는 바쁘니 3분 뒤부터.
+    /// 1분마다여도 늘어난 만큼만 읽어 가볍다(바뀐 것이 없으면 약 10ms).
+    /// </summary>
     private void StartYearLedger()
     {
         _yearTimer = new() { Interval = TimeSpan.FromMinutes(3) };
         _yearTimer.Tick += (_, _) =>
         {
-            _yearTimer.Interval = TimeSpan.FromHours(6);
+            _yearTimer.Interval = TimeSpan.FromMinutes(1);
             _ = UpdateYearAsync(show: false);
         };
         _yearTimer.Start();
@@ -1597,42 +1616,20 @@ public partial class MainWindow : Window
                         ScheduleChanged();
                     }
                     break;
-                case "broadcast-say":
-                {
+                case "broadcast-say":   // 여러 직원에게 한 번에 — 화면에서 고른 직원에게만
                     if (!App.DemoMode && root.TryGetProperty("text", out var bTxt) && bTxt.GetString() is { Length: > 0 } broadcastText)
                     {
-                        int sentCount = 0;
-                        if (_watcher.LastSnapshot is { } bSnap)
+                        var full = new List<string>();
+                        foreach (var (sid, entry) in RemoteHub.BroadcastTargets(root, _watcher.LastSnapshot))
                         {
-                            try
-                            {
-                                using var snapDoc = JsonDocument.Parse(bSnap);
-                                if (snapDoc.RootElement.TryGetProperty("sessions", out var sessArr))
-                                {
-                                    foreach (var sItem in sessArr.EnumerateArray())
-                                    {
-                                        var sid = sItem.TryGetProperty("id", out var sidProp) ? sidProp.GetString() : null;
-                                        var act = sItem.TryGetProperty("act", out var actProp) ? actProp.GetString() : null;
-                                        var sEntry = sItem.TryGetProperty("entry", out var entryProp) ? entryProp.GetString() : null;
-                                        if (!string.IsNullOrEmpty(sid) && act != "away")
-                                        {
-                                            _remote.SayFromPc(sid, broadcastText, aiProvider: sEntry);
-                                            if (sid.StartsWith("mcp_"))
-                                            {
-                                                _remote.RegisterMcpSession(sid, sEntry);
-                                                _watcher.ApplyVirtualInstruction(sid, broadcastText);
-                                            }
-                                            sentCount++;
-                                        }
-                                    }
-                                }
-                            }
-                            catch { }
+                            if (!_remote.SayFromPc(sid, broadcastText, aiProvider: entry)) { full.Add(sid); continue; }
+                            if (!sid.StartsWith("mcp_")) continue;
+                            _remote.RegisterMcpSession(sid, entry);
+                            _watcher.ApplyVirtualInstruction(sid, broadcastText);
                         }
-                        Post(JsonSerializer.Serialize(new { type = "broadcast-result", count = sentCount }));
+                        Post(JsonSerializer.Serialize(new { type = "broadcast-result", full }));
                     }
                     break;
-                }
                 case "pet-cancel-say":
                     if (!App.DemoMode && root.TryGetProperty("sid", out var cancelSid) && cancelSid.GetString() is { Length: > 0 } cSid)
                     {
@@ -1727,6 +1724,16 @@ public partial class MainWindow : Window
                 case "open-folder":   // 직원의 작업 폴더 — 화면이 보낸 경로가 아니라 지금 스냅샷에 있는 그 세션의 cwd 만 연다
                     if (!App.DemoMode && root.TryGetProperty("id", out var fid) && CwdOf(fid.GetString()) is { } cwd && Directory.Exists(cwd))
                         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{cwd}\"") { UseShellExecute = true });
+                    break;
+                case "show-file":   // 고친 파일을 탐색기에서 짚어 준다(열거나 실행하지 않는다). 지금 스냅샷에 있는 그 직원의 파일만
+                    if (!App.DemoMode && root.TryGetProperty("id", out var sfId) && root.TryGetProperty("path", out var sfPath)
+                        && ChangedFileOf(sfId.GetString(), sfPath.GetString()) is { } changed)
+                    {
+                        if (!File.Exists(changed))
+                            Post(JsonSerializer.Serialize(new { type = "toast", msg = L.T("파일이 없어요. 옮기거나 지웠을 수 있어요.", "The file is gone. It may have been moved or deleted."), icon = "📄", duration = 4000 }));
+                        else if (!App.Offscreen)
+                            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{changed}\"") { UseShellExecute = true });
+                    }
                     break;
                 case "new-chat":   // 새 직원 부르기: 새 콘솔 창에 Claude Code 를 연다
                     if (!App.DemoMode && root.TryGetProperty("cwd", out var ncCwd) && ncCwd.GetString() is { Length: > 0 } newCwd)
@@ -1839,18 +1846,14 @@ public partial class MainWindow : Window
                         }
                     }
                     break;
-                case "test-clock-in":
+                case "seat-ai":   // 연결해 둔 AI 를 자리에 앉힌다(하지 않은 일을 적지 않는다)
                     {
-                        var ai = root.TryGetProperty("ai", out var aProp) ? aProp.GetString() : "gemini";
-                        var sess = root.TryGetProperty("session", out var sProp) ? sProp.GetString() : "테스트 대화";
-                        var msg = root.TryGetProperty("message", out var mProp) ? mProp.GetString() : "출근 테스트 중입니다 ✨";
-                        var status = root.TryGetProperty("status", out var stProp) ? stProp.GetString() : "idle";
-                        bool silent = root.TryGetProperty("silent", out var silProp) && silProp.ValueKind == JsonValueKind.True;
-                        _hooks.TriggerMcpUpdate((ai?.ToUpperInvariant() ?? "AI") + " Studio", sess ?? "테스트", status ?? "idle", msg ?? "대기 중", null, ai);
-                        if (!silent)
-                        {
-                            Post(JsonSerializer.Serialize(new { type = "toast", msg = L.T($"{ai} 테스트 직원이 출근했습니다!", $"{ai} test employee clocked in!"), icon = "🎉", duration = 4000 }));
-                        }
+                        var ai = root.TryGetProperty("ai", out var aProp) ? aProp.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(ai)) break;
+                        var name = GetPlatformDisplayName(ai, root.TryGetProperty("name", out var nProp) && nProp.GetString() is { Length: > 0 } n ? n : ai);
+                        _hooks.SeatAi(ai, name);
+                        if (!(root.TryGetProperty("silent", out var silProp) && silProp.ValueKind == JsonValueKind.True))
+                            Post(JsonSerializer.Serialize(new { type = "toast", msg = L.T($"{name} 직원이 자리에 앉았어요.", $"{name} took a seat."), icon = "🪑", duration = 4000 }));
                     }
                     break;
                 case "hooks":   // Claude Code 연결·해제(상태 알림과 휴대폰 지시·승인을 한 번에)
@@ -1920,9 +1923,9 @@ public partial class MainWindow : Window
     {
         if (MessageBox.Show(this,
                 L.T("설정을 처음 값으로 되돌릴까요?\r\n\r\n직원 표시·창·알림·새 버전 알림 설정이 처음 값이 됩니다.\r\n" +
-                    "별명·메모, 사무실 이름, 팀 이름·순서, 화면 언어, 휴대폰 보기 설정, 훅 연결, Windows 자동 실행은 그대로 둡니다.",
+                    "별명·메모, 사무실 이름, 팀 이름·순서, 모은 코인·업적, 화면 언어, 휴대폰 보기 설정, 훅 연결, Windows 자동 실행은 그대로 둡니다.",
                     "Restore the default settings?\r\n\r\nEmployee display, window, notification and update alert settings go back to defaults.\r\n" +
-                    "Nicknames, memos, the office name, team names and order, phone view, hooks, language and Windows startup stay as they are."),
+                    "Nicknames, memos, the office name, team names and order, coins, achievements, phone view, hooks, language and Windows startup stay as they are."),
                 L.T("Claude Office — 설정 초기화", "Claude Office — Reset settings"), MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
             return;
         bool wasWidget = App.Settings.Widget;
@@ -2018,6 +2021,17 @@ public partial class MainWindow : Window
         foreach (var s in doc.RootElement.GetProperty("sessions").EnumerateArray())
             if (s.GetProperty("id").GetString() == id)
                 return s.TryGetProperty("cwd", out var c) ? c.GetString() : null;
+        return null;
+    }
+
+    /// <summary>화면이 보낸 경로가 그 직원이 고친 파일 목록에 있을 때만 돌려준다.</summary>
+    private string? ChangedFileOf(string? id, string? path)
+    {
+        if (id is null || path is null || _watcher.LastSnapshot is not { } snap) return null;
+        using var doc = JsonDocument.Parse(snap);
+        foreach (var s in doc.RootElement.GetProperty("sessions").EnumerateArray())
+            if (s.GetProperty("id").GetString() == id && s.TryGetProperty("changes", out var c))
+                return c.GetProperty("files").EnumerateArray().Select(f => f.GetProperty("path").GetString()).FirstOrDefault(p => p == path);
         return null;
     }
 
@@ -2626,7 +2640,7 @@ public partial class MainWindow : Window
                 if (p.IsConfigured && p.Id != "claude-desktop")
                 {
                     var shortName = GetPlatformDisplayName(p.Id, p.Name);
-                    _hooks.TriggerMcpUpdate((p.Id.ToUpperInvariant()) + " Studio", shortName, "idle", L.T("대기 중 ✨", "Standing by ✨"), null, p.Id);
+                    _hooks.SeatAi(p.Id, shortName);
                 }
             }
         }

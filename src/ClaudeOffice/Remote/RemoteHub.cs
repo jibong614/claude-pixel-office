@@ -29,6 +29,7 @@ internal sealed class RemoteHub
     public const string TagKo = "[Claude Office 원격]", TagEn = "[Claude Office remote]";
 
     public const int MaxHandOff = 6000;   // 일 넘기기(PC 에서만)
+    public const int MaxQueued = 5;       // 직원마다 맡아 둘 지시 수
     public const int MaxText = 1000;   // 지시·거절 이유 글자 수(데이터베이스 규칙의 암호문 크기 안)
     private const int MaxReply = 3000;
     private const long LogMaxBytes = 1024 * 1024;
@@ -512,15 +513,15 @@ internal sealed class RemoteHub
         if (changed) Notify();
     }
 
-    /// <summary>PC 바탕화면 미니펫에서 보낸 지시 — 사용자가 직접 PC 에서 입력한 것이므로 자리 비움 여부와 상관없이 바로 전달·대기열에 넣는다.</summary>
-    public void SayFromPc(string sid, string text, int max = MaxText, string? aiProvider = null)
+    /// <summary>PC 바탕화면 미니펫에서 보낸 지시 — 사용자가 직접 PC 에서 입력한 것이므로 자리 비움 여부와 상관없이 바로 전달·대기열에 넣는다. 맡아 둔 것이 꽉 차 못 맡았으면 false.</summary>
+    public bool SayFromPc(string sid, string text, int max = MaxText, string? aiProvider = null)
     {
         if (!string.IsNullOrWhiteSpace(aiProvider))
         {
             lock (_lock) { _mcpProviders[sid] = aiProvider.Trim().ToLowerInvariant(); }
         }
         text = text.Trim();
-        if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(text)) return;
+        if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(text)) return true;
         if (text.Length > max) text = text[..max];
         lock (_lock)
         {
@@ -534,12 +535,34 @@ internal sealed class RemoteHub
             else
             {
                 if (!_queued.TryGetValue(sid, out var list)) _queued[sid] = list = [];
-                if (list.Count < 5) list.Add(new QueuedMsg(text, FromPc: true));
+                if (list.Count >= MaxQueued) { Log("pc-full", sid, text); return false; }
+                list.Add(new QueuedMsg(text, FromPc: true));
                 _said[sid] = new Said(string.Join("\n\n", list.Select(x => x.Text)), DateTime.UtcNow, "queued");
                 Log("pc-queue", sid, text);
             }
         }
         Notify();
+        return true;
+    }
+
+    /// <summary>여러 직원에게 보낼 때의 대상: 화면이 고른(sids) 직원 중 지금 출근한 직원. 고른 목록이 없으면 아무에게도 보내지 않는다.</summary>
+    public static List<(string Sid, string? Entry)> BroadcastTargets(JsonElement msg, string? snapshot)
+    {
+        var to = new List<(string, string?)>();
+        if (snapshot is null || !msg.TryGetProperty("sids", out var ids) || ids.ValueKind != JsonValueKind.Array) return to;
+        var picked = ids.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToHashSet(StringComparer.Ordinal);
+        try
+        {
+            using var doc = JsonDocument.Parse(snapshot);
+            foreach (var s in doc.RootElement.GetProperty("sessions").EnumerateArray())
+            {
+                var sid = s.GetProperty("id").GetString();
+                if (sid is null || !picked.Remove(sid) || s.GetProperty("act").GetString() == "away") continue;
+                to.Add((sid, s.TryGetProperty("entry", out var e) ? e.GetString() : null));
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { }
+        return to;
     }
 
     /// <summary>PC 미니펫에서 승인(true)·거절(false)·터미널로 넘기기(null)를 눌렀을 때.</summary>
@@ -692,7 +715,7 @@ internal sealed class RemoteHub
             {
                 // 지금 일하는 중이거나 아직 훅이 붙지 않은 세션 — 일을 마치고 다시 붙는 순간 건넨다
                 if (!_queued.TryGetValue(sid, out var list)) _queued[sid] = list = [];
-                if (list.Count < 5) list.Add(new QueuedMsg(text, FromPc: false));
+                if (list.Count < MaxQueued) list.Add(new QueuedMsg(text, FromPc: false));
                 _said[sid] = new Said(string.Join("\n\n", list.Select(x => x.Text)), DateTime.UtcNow, isExternal ? "delivered" : "queued");
                 Log("queue", sid, text);
 

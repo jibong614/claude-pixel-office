@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 namespace ClaudeOffice.Monitoring;
 
 // 화면(office.js)으로 보내는 모양. 시각은 모두 Unix 밀리초.
-internal sealed record SnapshotDto(long Now, HooksDto? Hooks, List<EmployeeDto> Sessions);
+internal sealed record SnapshotDto(long Now, HooksDto? Hooks, List<EmployeeDto> Sessions, StreakDto? Streak = null, IReadOnlyList<string>? Habits = null);
 
 /// <summary>훅 연결 상태. State: on(설치됨·수신 중) / off(설치 안 됨) / error(설치됐지만 수신 못 함). Last: 마지막 수신 시각.</summary>
 internal sealed record HooksDto(string State, string? Error, long Last);
@@ -38,12 +38,23 @@ internal sealed record EmployeeDto(
     List<TodoDto>? Todos = null,
     bool Secret = false,
     long? Done = null,     // 응답을 마친 시각(결재 대기 판단). 세션을 닫았으면 없음
-    int? Stage = null);    // 1 파악 · 2 작업 · 3 보고
+    int? Stage = null,     // 1 파악 · 2 작업 · 3 보고
+    CareerDto? Career = null,
+    bool? NoNews = null,
+    ChangesDto? Changes = null,   // 이번 지시에서 고친 파일(없으면 없음)
+    string? Ask = null,           // 마친 답이 나에게 묻는 말로 끝났으면 그 문장(done 이 있을 때만)
+    int? Back = null,             // 답은 마쳤고 뒤에서 도는 일을 기다리는 중 — 그 일의 수
+    long? Asked = null,           // 이번 지시를 받은 시각(같은 지시인지 가린다)
+    long? Job = null);            // 이번 지시에 걸린 시간의 시작점(쉰 시간은 빠져 있다). 마쳤으면 done 까지, 일하는 중이면 지금까지
+
+internal sealed record ChangesDto(int Count, int Add, int Del, List<FileDto> Files);
+internal sealed record FileDto(string Path, int? Add, int? Del, bool? New);   // 지금까지 쌓은 것(장부에 아직 없으면 없음)
 
 internal sealed record TodoDto(string Content, string Status);
 
-/// <summary>오늘의 근무 일지(인턴 몫 포함). Work: 일한 시간(ms), In·Out·CacheRead·CacheWrite: 토큰, Tools: 많이 쓴 도구 [이름, 횟수].</summary>
-internal sealed record DayDto(long Work, int Prompts, long In, long Out, long CacheRead, long CacheWrite, List<ToolCountDto> Tools);
+/// <summary>오늘의 근무 일지(인턴 몫 포함). Work: 일한 시간(ms), In·Out·CacheRead·CacheWrite: 토큰, Tools: 많이 쓴 도구 [이름, 횟수],
+/// Cost·Saved: API 로 썼을 때의 값과 캐시로 아낀 값(달러, 값을 모르는 모델뿐이면 null).</summary>
+internal sealed record DayDto(long Work, int Prompts, long In, long Out, long CacheRead, long CacheWrite, List<ToolCountDto> Tools, double? Cost = null, double? Saved = null);
 
 internal sealed record ToolCountDto(string N, int C);
 
@@ -71,7 +82,10 @@ internal static class SnapshotBuilder
 
     /// <param name="window">표시 기간: 마지막 대화가 이보다 오래된 세션은 넣지 않는다.</param>
     /// <param name="hooks">훅 연결 상태. null이면 훅을 쓰지 않는 실행.</param>
-    public static string Build(IEnumerable<TranscriptState> states, DateTime now, TimeSpan window, HooksDto? hooks = null)
+    /// <param name="ledger">직원별 누적과 연속 출근을 주는 장부.</param>
+    /// <param name="habits">되풀이해 친 짧은 지시(많이 친 순서).</param>
+    public static string Build(IEnumerable<TranscriptState> states, DateTime now, TimeSpan window, HooksDto? hooks = null,
+        YearLedger? ledger = null, IReadOnlyList<string>? habits = null)
     {
         var all = states.ToList();
         var interns = all.Where(s => s.ParentId != null && s.Seen)
@@ -85,9 +99,9 @@ internal static class SnapshotBuilder
         var shown = all.Where(s => s.ParentId == null && s.Seen && now - s.LastActivityUtc <= window)
                        .OrderBy(s => s.StartedUtc).ThenBy(s => s.Id, StringComparer.Ordinal).ToList();
         var copied = ClaimCopied(shown);
-        var sessions = shown.Select(s => ToDto(s, interns[s.Id], [s.Today, .. copied[s.Id]], now, hooksOn)).ToList();
+        var sessions = shown.Select(s => ToDto(s, interns[s.Id], [s.Today, .. copied[s.Id]], now, hooksOn) with { Career = ledger?.Careers.GetValueOrDefault(s.Id) }).ToList();
 
-        return JsonSerializer.Serialize(new SnapshotDto(Ms(now), hooks, sessions), JsonOptions);
+        return JsonSerializer.Serialize(new SnapshotDto(Ms(now), hooks, sessions, ledger?.Streak, habits), JsonOptions);
     }
 
     /// <summary>
@@ -108,6 +122,8 @@ internal static class SnapshotBuilder
     {
         var (act, icon, text, since) = View(s, now, hooksOn);
         var name = NameOf(s);
+        var back = act is Activity.Idle or Activity.Sleeping ? BackOf(s, interns, now) : null;
+        if (back is { } bk) (act, icon, text, since) = (Activity.Working, "⏳", bk.Text, bk.Since);
 
         var internDtos = new List<InternDto>();
         DateTime? internWaitSince = null;
@@ -155,10 +171,54 @@ internal static class SnapshotBuilder
             Yesterday: RangeDay(own, internList, today.AddDays(-1), today.AddDays(-1)),
             Week: RangeDay(own, internList, today.AddDays(-6), today),
             Thinking: TranscriptParser.RedactSecrets(s.LastThinking),
-            Todos: s.Todos?.Select(t => new TodoDto(t.Content, t.Status)).ToList(),
+            Todos: s.PlanOld ? null : s.Todos?.Select(t => new TodoDto(TranscriptParser.RedactSecrets(t.Content) ?? t.Content, t.Status)).ToList(),
             Secret: s.HasSecret,
-            Done: s.DoneUtc != default && s.EndedUtc < s.DoneUtc ? Ms(s.DoneUtc) : null,
-            Stage: s.Stage > 0 ? s.Stage : null);
+            Done: back is null && s.DoneUtc != default && s.EndedUtc < s.DoneUtc ? Ms(s.DoneUtc) : null,
+            Stage: back != null ? 2 : s.Stage > 0 ? s.Stage : null,
+            NoNews: s.NoNews ? true : null,
+            Changes: ChangesOf(s, internList),
+            Ask: back is null && s.DoneUtc != default && s.EndedUtc < s.DoneUtc ? TranscriptParser.RedactSecrets(s.Ask) : null,
+            Back: back?.Count,
+            Asked: s.JobUtc != default ? Ms(s.PromptUtc) : null,
+            Job: s.JobUtc != default ? Ms(s.JobUtc) : null);
+    }
+
+    // 뒤에서 도는 일을 어디까지 "남은 일"로 볼지. 켜 둔 서버는 끝나지 않으므로 오래됐거나 그 뒤로 일을 많이 했으면 기다리지 않는다
+    private static readonly TimeSpan BackLimit = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan BackWake = TimeSpan.FromSeconds(90);   // 끝 신호를 받고 깨어나 말하기까지
+    private const int BackSteps = 10;
+
+    /// <summary>답은 마쳤지만 뒤에서 도는 일이 끝나기를 기다리는 중이면 그 수·문구·시작 시각.</summary>
+    private static (int Count, string Text, DateTime Since)? BackOf(TranscriptState s, IEnumerable<TranscriptState> interns, DateTime now)
+    {
+        if (s.DoneUtc == default || s.Pending.Count > 0) return null;
+        var left = s.Back.Values.Where(b => b.Intern
+            ? now - Later(b.StartUtc, interns.FirstOrDefault(i => i.Id.Equals(b.Id, StringComparison.OrdinalIgnoreCase))?.LastActivityUtc ?? default) < BackLimit
+            : now - b.StartUtc < BackLimit && s.ToolCalls - b.At < BackSteps).OrderBy(b => b.StartUtc).ToList();
+        if (left.Count > 0)
+        {
+            var one = left.FirstOrDefault(b => !b.Intern);
+            var text = one is null ? L.T("인턴이 마치기를 기다리는 중", "Waiting for interns") : L.T("뒤에서 ", "In the background: ") + one.Text;
+            if (one != null && left.Count > 1) text += L.T($" 외 {left.Count - 1}건", $" +{left.Count - 1} more");
+            return (left.Count, text, left[0].StartUtc);
+        }
+        return s.BackEndUtc >= s.DoneUtc && now - s.BackEndUtc < BackWake
+            ? (1, L.T("뒤에서 돌린 일의 결과 보는 중", "Checking the background result"), s.BackEndUtc) : null;
+
+        static DateTime Later(DateTime a, DateTime b) => a > b ? a : b;
+    }
+
+    private const int FilesToSend = 20;
+
+    /// <summary>이번 지시에서 직원과 인턴이 고친 파일. 많으면 앞의 것만 보내고 개수와 합계는 전부 센다.</summary>
+    private static ChangesDto? ChangesOf(TranscriptState s, List<TranscriptState> interns)
+    {
+        var all = s.Changed.ToList();
+        foreach (var c in interns.SelectMany(x => x.Changed).Where(c => c.Utc >= s.PromptUtc).OrderBy(c => c.Utc))
+            TranscriptParser.AddChange(all, c);
+        if (all.Count == 0) return null;
+        return new ChangesDto(all.Count, all.Sum(c => c.Added ?? 0), all.Sum(c => c.Removed ?? 0),
+            all.Take(FilesToSend).Select(c => new FileDto(c.Path, c.Added, c.Removed, c.IsNew ? true : null)).ToList());
     }
 
     /// <summary>지금 보여 줄 행동·아이콘·말풍선 문구·그 상태가 시작된 시각.</summary>
@@ -233,13 +293,14 @@ internal static class SnapshotBuilder
         long tin = 0, tout = 0, cr = 0, cw = 0;
         var tools = new Dictionary<string, int>(StringComparer.Ordinal);
         bool any = false;
+        double? cost = null, saved = null;
 
         foreach (var b in own.SelectMany(x => x.GetRange(fromLocalDate, toLocalDate)))
         {
             any = true;
             work += b.WorkMs;
             prompts += b.Prompts;
-            foreach (var u in b.Messages.Values) { tin += u.In; tout += u.Out; cr += u.CacheRead; cw += u.CacheWrite; }
+            foreach (var u in b.Messages.Values) Use(u);
             foreach (var (name, c) in b.Tools) tools[name] = tools.GetValueOrDefault(name) + c;
         }
         foreach (var it in interns)
@@ -247,13 +308,22 @@ internal static class SnapshotBuilder
             foreach (var b in it.Today.GetRange(fromLocalDate, toLocalDate))
             {
                 any = true;
-                foreach (var u in b.Messages.Values) { tin += u.In; tout += u.Out; cr += u.CacheRead; cw += u.CacheWrite; }
+                foreach (var u in b.Messages.Values) Use(u);
                 foreach (var (name, c) in b.Tools) tools[name] = tools.GetValueOrDefault(name) + c;
             }
         }
         if (!any) return null;
         return new DayDto(work, prompts, tin, tout, cr, cw,
-            tools.OrderByDescending(kv => kv.Value).Take(6).Select(kv => new ToolCountDto(kv.Key, kv.Value)).ToList());
+            tools.OrderByDescending(kv => kv.Value).Take(6).Select(kv => new ToolCountDto(kv.Key, kv.Value)).ToList(),
+            cost is { } c1 ? Math.Round(c1, 4) : null, saved is { } s1 ? Math.Round(Math.Max(0, s1), 4) : null);
+
+        void Use(DayStats.Usage u)
+        {
+            tin += u.In; tout += u.Out; cr += u.CacheRead; cw += u.CacheWrite;
+            if (u.Price is not { } p) return;
+            cost = (cost ?? 0) + p.Cost;
+            saved = (saved ?? 0) + p.Saved;
+        }
     }
 
     internal static string NameOf(TranscriptState s)

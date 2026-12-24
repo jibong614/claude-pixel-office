@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/jibong614/claude-pixel-office?color=7c3aed&label=Release)](https://github.com/jibong614/claude-pixel-office/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4)](https://github.com/jibong614/claude-pixel-office)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)](https://dotnet.microsoft.com/download/dotnet/8.0)
-[![Tests](https://img.shields.io/badge/Tests-173%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
+[![Tests](https://img.shields.io/badge/Tests-245%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
 [![License](https://img.shields.io/github/license/jibong614/claude-pixel-office?color=green)](LICENSE)
 
 **See at a glance what Claude Code, Google Antigravity, Cursor, Windsurf, ChatGPT, and other AI coding assistants are doing — as a retro pixel-art office on Windows with direct instruction delivery.**  
@@ -39,29 +39,35 @@
 | <img src="docs/screenshots/basic_office.png" width="460" alt="Pixel Office Mode"> | <img src="docs/screenshots/office_mode.png" width="460" alt="Business Dashboard Mode"> |
 | *Pixel art agents, desks, subagent interns, autonomous idle behaviors* | *Clean, dot-free card grid with a unified dark tone (`#0d0f17`)* |
 
+### 📋 Inbox & Instruct Several
+| 📋 Inbox | 📢 Instruct Several |
+| :---: | :---: |
+| <img src="docs/screenshots/inbox.png" width="460" alt="Inbox"> | <img src="docs/screenshots/broadcast.png" width="460" alt="Instruct several employees"> |
+| *Approvals, questions and finished work in one place — answer right there* | *The same instruction to everyone you pick, with when each will get it* |
+
 ### 🎵 Cozy Coding BGM Player (Built-in 5 Tracks ⇄ YouTube 10 Tracks)
 | 🎹 Built-in Lo-Fi 5 Tracks & 4 Stem Live Mixer | 📺 10 Popular YouTube Coding Tracks & Playlist |
 | :---: | :---: |
 | <img src="docs/screenshots/bgm_internal.png" width="460" alt="Built-in Lo-Fi 5 Tracks Mixer"> | <img src="docs/screenshots/bgm_youtube.png" width="460" alt="YouTube Coding Music Player"> |
 | *5 distinct 4-minute tracks (Jazz Lo-Fi, Synthwave, Bossa Nova, Ambient, 16-Bit Arcade) + 4-stem live instrument toggles* | *10 high-view coding music tracks + `✓` checkbox to include/skip + bottom-right player bar* |
 
-### 🛋️ Office Life & Kanban
-| 🛋️ Furniture Decor & 3-Stage Cat Adoption Shop | 📋 Live 3-Column Kanban Board (Auto-extracted) |
+### 🛋️ Office Life & Team Board
+| 🛋️ Furniture Decor & 3-Stage Cat Adoption Shop | 📋 Team Board (Who Is Doing What) |
 | :---: | :---: |
-| <img src="docs/screenshots/shop_storage.png" width="460" alt="Interior Shop & Cat Adoption"> | <img src="docs/screenshots/kanban_board.png" width="460" alt="Live Whiteboard Kanban"> |
-| *11 Rich Themes (Sakura, Forest, Sunset Ocean, etc.), free starter turntable, kitten ➔ adult cat & 10 female hairstyles* | *Automatically parses session transcripts into live To Do / In Progress / Done cards* |
+| <img src="docs/screenshots/shop_storage.png" width="460" alt="Interior Shop & Cat Adoption"> | <img src="docs/screenshots/kanban_board.png" width="460" alt="Team Board"> |
+| *11 Rich Themes (Sakura, Forest, Sunset Ocean, etc.), free starter turntable, kitten ➔ adult cat & 10 female hairstyles* | *Every employee's job, current step and progress: Your turn / Working / Resting* |
 
 ### 🏆 Quests & Details
-| 🏆 40 Challenge Badges & Title Book | 🔍 Agent Detail Drawer Panel (Tokens & Cost Stats) |
+| 🏆 40 Challenge Badges & Title Book | 🔍 Employee Detail Drawer |
 | :---: | :---: |
 | <img src="docs/screenshots/achievements.png" width="460" alt="Achievement System"> | <img src="docs/screenshots/panel.png" width="460" alt="Agent Detail Drawer"> |
-| *Earn coin rewards and developer EXP titles by completing milestones* | *Active tool, recent actions, today's tokens, and cache cost savings* |
+| *Earn coins for milestones; employees get promoted by the work you did together* | *Current step, instructions, last answer, time taken, and the files changed for this instruction* |
 
 ### 🪟 Desktop MiniWidget · MiniBar · Walk Mode
 | 🪟 Desktop MiniWidget (Large · Medium · Small) | 🏝️ Ultra-Slim MiniBar | 🐾 Walk Mode |
 | :---: | :---: | :---: |
 | <img src="docs/screenshots/widget.png" width="300" alt="Desktop MiniWidget"> | <img src="docs/screenshots/minibar.png" width="300" alt="Ultra-Slim MiniBar"> | <img src="docs/screenshots/walk.png" width="300" alt="Shimeji Walk Mode"> |
-| *Loafing/cursor-swiping 🐱 Companion Cat on top of the monitor* | *A floating 44px pill — pick a session, jump to console, emergency stop, back to widget* | *Companion cat following & minime crouching to gently pet (hearts)* |
+| *Loafing/cursor-swiping 🐱 Companion Cat on top of the monitor* | *A floating 44px bar — pick a session, jump to console, emergency stop, back to widget* | *Companion cat following & minime crouching to gently pet (hearts)* |
 
 ### 📱 Mobile Remote Monitoring & Approvals
 | 📱 Real-Time Mobile Office | 🔍 Pre-Approval Git Diff Review |
@@ -78,11 +84,16 @@
 - **Direct AI Window Focus & Instruction Delivery**: Send instructions from the virtual office directly into external AI windows with auto-focus and clipboard keystroke injection (`Ctrl+V` + `Enter`).
 - **Built-in MCP Server**: MCP-capable tools such as Claude Desktop, Cursor, Windsurf, and Antigravity report their progress to the office and pick up instructions sent from the office or your phone. Connect each with one button in Settings ([connection guide](#-claude-code--multi-ai-connection)).
 - **Real-Time Action Speech Bubbles**: Shows reading (`Read`), searching (`Grep/Glob`), writing code (`Edit/Write`), running commands (`Bash/PowerShell`), and web queries in clear speech bubbles.
-- **Inbox & Chat Room**: Employees waiting for your answer turn red, finished ones turn yellow ("To review"), and both gather in the 📋 inbox, where you can approve and give the next instruction directly. The chat room shows the conversation like a messenger and lets you reply right there. Save instructions you use often under ⭐ and send them with one click.
+- **Inbox & Chat Room**: Employees waiting for approval turn red, finished ones turn yellow, and both gather in the 📋 inbox. Answers that end with a question ("Shall I fix it?") are listed separately, and you can approve or reply on the spot. The chat room shows the conversation like a messenger and lets you reply right there.
+- **"Done" Only When Really Done**: If a background command or an intern is still running, the office waits for it before telling you the work is finished.
+- **Time Taken & Files Changed**: See how long each instruction took and which files changed, with line counts, in the detail drawer and the inbox.
+- **Instruct Several**: Pick employees or teams and send them the same instruction at once. You see when each one will get it and whether it arrived.
+- **Frequent Instructions**: Save instructions under ⭐ and send them with one click. Short ones you typed three or more times in the last month show up by themselves.
 - **Search All Chats & Hand Off Work**: Search prompts and answers across every conversation, including ones no longer in the office, and expand the messages around a match. Hand an employee's work to another with its instruction and last answer attached.
 - **New Employee**: Pick a folder and type a first instruction to open Claude Code in a new window. You can also hand ongoing work to a new Claude.
 - **Scheduled Instructions**: Type an instruction and press ⏰ to send it at a set time (within 24 hours, while the PC and the app are on). If it can't be sent, you are told why. Works from the phone too.
-- **Progress Bars, Lounge & Meeting Room**: A bar on each desk fills through Explore → Work → Report. Idle employees walk to the lounge, and those working with interns go to the meeting room.
+- **Progress Bars, Lounge & Meeting Room**: A bar on each desk fills through Explore → Work → Report, or shows the real steps when Claude makes a to-do list. Idle employees walk to the lounge, and those working with interns go to the meeting room.
+- **Work Log & Year in Review**: Today's working time, instructions, tokens and API-equivalent cost at official prices, plus a look back at your year.
 - **Modern Clean Dashboard**: Switch between the retro pixel office and an enterprise-ready card grid view with a unified dark background (`#0d0f17`) in ⚙️ Settings → 🏢 Display & Theme → Operation Mode.
 
 ### 2. 🎵 Cozy Coding BGM Player (Built-in 5 Tracks ⇄ YouTube Coding Music)
@@ -95,27 +106,26 @@
 - **4-Stem Real-Time Stack Mixer**: Independently toggle Chords, Melody, Bass, and Drums on the fly.
 - **10 Popular YouTube Coding Tracks**: Pick from 10 high-view coding music tracks and switch with one click via `[ Built-in ⇄ YouTube ]`.
 - **Vertical Checklist & Quick Jump**: Check or uncheck songs with `✓` to include or exclude them from sequential playback, or click any track to jump instantly.
-- **Bottom-Right Player Bar**: Volume and playlist at hand, collapsible into a small pill. Music also plays on the phone page.
+- **Bottom-Right Player Bar**: Volume and playlist at hand, collapsible when you need space. Music also plays on the phone page.
 
-### 3. 🛋️ Office Life, Cat Adoption & Whiteboard Kanban
+### 3. 🛋️ Office Life, Cat Adoption & Team Board
 - **🪙 11 Background Themes & Office Decor Shop**: Transform your office with 11 themes (Cherry Blossom, Forest, Sunset Ocean, Midnight Library, 8-Bit Arcade, Nordic Snow, etc.), free starter LP turntable, beanbags, and arcade cabinets, with instant restoration to the default theme.
 - **🎨 10 Female Hairstyles & Custom Look Rolls**: Long straight, wavy curls, hippie perm, half-up, ribbons, twin tails, braids, and C-curls easily swappable via look roll (🎲).
 - **🐱 3-Stage Cat Evolution & Monitor Perch**: Adopt a kitten and watch it grow into a mischievous teen and majestic adult cat. Cats hop across desks and nap on top of monitors; petting them triggers purring and cute thought bubbles.
-- **📋 Live 3-Column Kanban Board**: Automatically parses session conversations into live To Do / In Progress / Done cards on the office whiteboard.
-- **🏆 40 Challenge Badges & Quest Book**: Unlock achievements for coin rewards and level up your developer title and EXP.
+- **📋 Team Board**: Click the wall whiteboard (or press K) to see every employee under Your turn / Working / Resting, with the job, the current step and progress.
+- **🏆 40 Challenge Badges & Quest Book**: Unlock achievements for coins. Employees are promoted by the work you have done together.
 - **☕ 24h Day/Night Lighting Cycle**: Dynamically syncs with your PC clock for natural transitions between bright morning, warm sunset, twilight, and focused night spotlights.
 
 ### 4. 🪟 Desktop MiniWidget & Dynamic Island
 - **Always-on-Top Floating Companion**: Monitor your primary agent in the corner of your screen even when editors or browsers are full-screen.
 - **3 Sizes (Large 360px · Medium 300px · Small 260px)**: ⚙️ Settings → 🪟 Desktop Widget → Widget size. Fonts and buttons shrink along with the width.
-- **Ultra-Slim Dynamic Island (MiniBar)**: Floats at the top as a 44px capsule that expands on hover with one-click terminal jump, emergency stop, and widget restore (`🪟` / `💼`) buttons.
+- **Ultra-Slim Dynamic Island (MiniBar)**: Floats at the top as a 44px bar that expands on hover with one-click terminal jump, emergency stop, and widget restore (`🪟` / `💼`) buttons.
 - **🐾 Shimeji Wide Walk Mode & 🐱⭐ Companion Cat System**:
   - Agents step away from their desks to freely roam the bottom of your screen with 10 healing motions (waving 👋, thinking 💡, humming 🎵, sipping coffee, sitting down, stretching, jumping) at a calm 13.5px/s pace.
   - **Random Walking & Action Chaining**: Pauses naturally in the middle of your screen for 1.8~4.2s bursts and chains multiple idle actions (35% probability) instead of repetitive wall-to-wall bouncing.
   - **Designate Companion Cat**: Pick any adopted cat in the Shop (`☆ Set Companion` button) or Settings tab to accompany you on top of the MiniWidget monitor and in Walk Mode.
   - **Monitor Top Companion Cat**: Loafs on top of the monitor, lies belly-down gazing into the screen, swipes with its paw following your mouse cursor, grooms, sleeps, and purrs when clicked!
   - **Walk Mode Petting Interaction (`pet_cat`)**: Minime occasionally pauses, crouches down, and **gently pets the purring cat** with happy squinting eyes, rosy blushing cheeks, and floating hearts (`💕`). Clicking on the walking cat also immediately triggers petting!
-  - **Toolbar Headroom Optimization**: Window headroom expanded by +25px and toolbar refined into a sleek 28px pill capsule, ensuring the toolbar never obstructs minime's head.
 - **💡 70 Developer Memes Easter Egg**: Press the widget's 💡 button, or let them appear on a set interval, as 2-line thought bubbles above the character.
 
 ### 5. 📱 Mobile Remote Control — Keep Work Moving While Away
@@ -129,8 +139,8 @@
 
 ### 6. ⚙️ Lightweight, Native Windows Performance
 - **Standalone Transparent Settings**: Right-click the system tray to open a lightweight 820×680 modal without loading the main dashboard.
-- **Zero-Idle CPU Footprint**: Efficient 0.7s delta parsing uses 0% CPU when sessions are idle.
-- **173 Passing Automated Unit Tests**: xUnit tests cover transcript parsing, speech-bubble phrases, daily stats, widget placement, MCP, AI platform integration, update checks, and security.
+- **Light in the Background**: Only the newly added part of each transcript is read, and the office is not drawn while its window is hidden.
+- **245 Passing Automated Unit Tests**: xUnit tests cover transcript parsing, speech-bubble phrases, daily stats, widget placement, MCP, AI platform integration, update checks, and security.
 
 ---
 
@@ -175,11 +185,11 @@ src\ClaudeOffice\bin\Release\net8.0-windows\ClaudeOffice.exe
 | **`M`** | Toggle **Desktop MiniWidget** |
 | **`W`** | Toggle compact (list) view |
 | **`R`** | Work log (today's stats) |
-| **`B`** | **Broadcast** an instruction to all active sessions simultaneously |
+| **`B`** | **Instruct several**: give the employees you pick the same instruction |
 | **`N`** | Night shift & morning briefing — what finished or stopped while you were away |
 | **`S` / 🪙 Button** | Open the Furniture & Cat Shop |
 | **`A` / 🏆 Button** | View the 40-quest achievement & badge book |
-| **📋 Whiteboard** | Real-time session TODO Kanban board extracted from conversations |
+| **`K` / 📋 Whiteboard** | Open the team board — who is doing what, and what waits for you |
 | **🛑 Button** | Immediately terminate active tool process and trigger **Emergency Stop** |
 | **Tray Icon Right-Click** | Open **⚙️ Standalone Settings Window** / Toggle MiniWidget / Exit |
 
@@ -253,7 +263,7 @@ src/ClaudeOffice/
   ├── SettingsWindow.cs Tray-exclusive 820×680 standalone transparent settings modal
   ├── MainWindow.xaml Main WebView2 host and tray management
   └── wwwroot/        Pure HTML5 Canvas pixel engine (office.js, office.css) · phone page · intro page · installer
-tests/ClaudeOffice.Tests/ 173 automated unit tests (transcript parsing, phrases, stats, widget placement, MCP, security)
+tests/ClaudeOffice.Tests/ 245 automated unit tests (transcript parsing, phrases, stats, widget placement, MCP, security)
 ```
 
 ---

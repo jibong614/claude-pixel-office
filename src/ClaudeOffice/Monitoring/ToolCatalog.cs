@@ -20,8 +20,35 @@ internal static partial class ToolCatalog
     private static partial Regex CommandSeparators();
 
     public static bool HasKorean(string? s) => s != null && HangulChar().IsMatch(s);
+    public const string PlanTool = "mcp__ccd_turn__update_plan";   // 데스크톱 앱의 계획(할 일 목록) 도구
+
+    /// <summary>연결 도구(mcp__서버__도구)의 서버 이름에서 하는 일을 알아본다. 모르면 None.</summary>
+    private enum Link { None, Browser, Screen, Terminal, Page, App, Wrap }
+    private static Link LinkOf(string tool)
+    {
+        if (tool == "mcp__ccd_turn__wrap_up") return Link.Wrap;
+        var server = tool.Split("__") is { Length: >= 2 } p ? p[1] : "";
+        return server switch
+        {
+            "Claude_Browser" or "claude-in-chrome" or "playwright" => Link.Browser,
+            "computer-use" => Link.Screen,
+            "terminal" => Link.Terminal,
+            "claude-artifacts" => Link.Page,
+            _ when server.StartsWith("ccd_", StringComparison.Ordinal) => Link.App,
+            _ => Link.None,
+        };
+    }
+
     public static (Activity Activity, string Icon) Classify(string tool)
     {
+        if (tool == PlanTool) return (Activity.Planning, "📋");
+        switch (LinkOf(tool))
+        {
+            case Link.Browser: return (Activity.Browsing, "🌐");
+            case Link.Screen: return (Activity.Running, "🖥️");
+            case Link.Terminal: return (Activity.Running, "⌨️");
+            case Link.Wrap: return (Activity.Talking, "💬");
+        }
         if (tool.StartsWith("mcp__", StringComparison.Ordinal))
             return (Activity.Working, "🔌");
 
@@ -119,6 +146,9 @@ internal static partial class ToolCatalog
             case "BashOutput": return L.T("실행 결과 보는 중", "Checking output");
             case "TaskStop":
             case "KillShell": return L.T("실행 멈추는 중", "Stopping a run");
+            case PlanTool: return L.T("할 일 정리 중", "Sorting to-dos");
+            case "SendUserFile": return L.T("파일 건네는 중", "Handing over a file");
+            case "ReportFindings": return L.T("점검 결과 정리 중", "Writing up findings");
             case "Artifact": return L.T("결과 페이지 만드는 중", "Making a page");
             case "ScheduleWakeup":
             case "CronCreate": return L.T("다음 일 예약하는 중", "Scheduling next task");
@@ -127,8 +157,18 @@ internal static partial class ToolCatalog
         if (tool.StartsWith("mcp__", StringComparison.Ordinal))
         {
             // mcp__claude_ai_Figma__get_design → "Figma 쓰는 중"
+            switch (LinkOf(tool))
+            {
+                case Link.Browser: return L.T("브라우저로 확인하는 중", "Checking in the browser");
+                case Link.Screen: return L.T("PC 화면을 보며 조작하는 중", "Working on the PC screen");
+                case Link.Terminal: return L.T("터미널에서 실행하는 중", "Running in the terminal");
+                case Link.Page: return L.T("결과 페이지 만드는 중", "Making a page");
+                case Link.App: return L.T("Claude 앱 기능 쓰는 중", "Using a Claude app feature");
+                case Link.Wrap: return L.T("마무리하는 중", "Wrapping up");
+            }
             var parts = tool.Split("__");
-            var server = parts.Length >= 2 ? parts[1].Replace("claude_ai_", "").Replace('_', ' ').Trim() : "";
+            var server = parts.Length >= 2 ? parts[1].Replace("claude_ai_", "").Replace("plugin_", "").Replace('_', ' ').Trim() : "";
+            if (Guid.TryParse(server, out _)) server = "";   // 이름 없이 번호만 있는 연결
             return server.Length > 0 ? L.T($"{Clip(server, 20)} 쓰는 중", $"Using {Clip(server, 20)}") : L.T("외부 도구 쓰는 중", "Using an external tool");
         }
         return L.T("도구 쓰는 중", "Using a tool");

@@ -14,7 +14,7 @@
  */
 
 // 이 화면 파일의 버전 — csproj 의 <Version> 과 같아야 한다(다르면 빌드가 멈춘다). 휴대폰 화면이 최신인지 설정 맨 위에 보여 준다
-const PAGE_VERSION = '1.9.70';
+const PAGE_VERSION = '1.9.90';
 
 // ───────────────────────────── 연결 ─────────────────────────────
 
@@ -882,9 +882,15 @@ function markSeen(...list) {
   if (appMode === 'office') renderCleanOffice();
 }
 
+/** 지금 손이 바쁜지. 답을 마치고 뒤의 일만 기다리는 중(back)이면 지시를 바로 받을 수 있고 멈출 것도 없다. */
+const handsBusy = (s) => !!actOf(s).busy && !s.back;
+
 /** 이름표·카드에 쓸 표시: 빨강 = 지금 답을 기다림, 노랑 = 결재 대기. */
 const markOf = (s) => (isWaiting(s) ? 'wait' : needsReview(s) ? 'review' : null);
-const REVIEW_LABEL = T('결재 대기', 'To review');
+const REVIEW_LABEL = T('결재 대기', 'To review'), ASK_LABEL = T('물어봤어요', 'Has a question');
+/** 물어본 말에서 묻는 문장만(좁은 말풍선에 앞 설명이 먼저 나와 물음이 잘리지 않게). */
+const askShort = (s) => { const p = s.ask.split(/(?<=[.!?？。])\s+/); return p.filter((x) => /[?？]["”'’)\]]*$/.test(x)).pop() || p.pop(); };
+const reviewLabel = (s) => (s.ask ? ASK_LABEL : REVIEW_LABEL);   // s.ask: 물어보며 답을 마쳤으면 그 문장
 
 /** 진행 단계: 할 일 목록을 쓰면 그 완료 수, 아니면 1 파악 → 2 작업 → 3 보고. 쉬는 직원은 null. */
 function progressOf(s) {
@@ -904,6 +910,22 @@ const QUICK_DEFAULT = [T('계속 진행해줘', 'Please continue'), T('지금까
 const cleanQuick = (l) => (Array.isArray(l) ? l.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, QUICK_LEN)).slice(0, QUICK_MAX) : null);
 const quickList = () => cleanQuick(REMOTE ? remoteShare?.quick : store.get('quick', null)) || QUICK_DEFAULT;
 function saveQuick(list) { store.set('quick', list); shareToApp(); }
+
+// 요즘 자주 친 지시: 앱이 대화 기록에서 찾아 준다(3번 이상 친 짧은 말). 저장한 것과 ✕ 로 감춘 것은 뺀다
+const HABITS_SHOW = 5;
+const sameSay = (x) => x.replace(/\s+/g, '').replace(/[.!~?]+$/, '').toLowerCase();
+function habitList() {
+  if (REMOTE) return cleanQuick(remoteShare?.habits) || [];
+  const skip = new Set([...quickList(), ...store.get('habitHide', [])].map(sameSay));
+  return (cleanQuick(data.habits) || []).filter((x) => !skip.has(sameSay(x))).slice(0, HABITS_SHOW);
+}
+function hideHabit(text) { store.set('habitHide', [...store.get('habitHide', []), text].slice(-100)); shareToApp(); }
+let habitSig = '';
+/** 찾은 것이 바뀌면 휴대폰에도 가게 넘긴다. */
+function noteHabits() {
+  const sig = REMOTE || DEMO || WIDGET_WINDOW || SETTINGS_WINDOW || !data.habits ? '' : habitList().join('\n');
+  if (sig && sig !== habitSig) { habitSig = sig; shareToApp(); }
+}
 
 /** 사무실 이름·별명·메모·가구·코인·고양이 상태를 앱에 넘긴다 — 휴대폰 보기를 켰으면 요약과 함께 암호화해 올라간다. */
 const shareToApp = () => {
@@ -925,6 +947,8 @@ const shareToApp = () => {
       seen: store.get('seen', {}),   // 다른 창(설정)이 보낼 때도 최신 것이 가게 저장소에서 읽는다
       reviewFrom: store.get('reviewFrom', 0),
       quick: store.get('quick', null),
+      habits: habitList(),
+      daily: store.get('dailyQuestsData', null),   // 휴대폰은 PC 의 오늘 미션을 보여 주기만 한다
     }
   });
 };
@@ -1003,9 +1027,9 @@ function onSavedShare(saved) {
   if (appMode === 'office') renderCleanOffice();
 }
 
-/** 설정 초기화(앱이 확인을 받은 뒤): 화면 설정을 지우고 다시 읽는다. 별명·메모·사무실 이름·팀 이름·순서는 남긴다(사람이 쓴 것). */
+/** 설정 초기화(앱이 확인을 받은 뒤): 화면 설정을 지우고 다시 읽는다. 별명·메모·사무실 이름·팀 이름·순서(사람이 쓴 것)와 모은 코인·업적·오늘 받은 기록은 남긴다(기록을 지우면 같은 코인을 또 받는다). */
 function resetScreenSettings() {
-  const keep = new Set(['notes', 'officeName', 'teams', 'teamOrder', 'seatOrder'].map((k) => STORE_PREFIX + k));
+  const keep = new Set(['notes', 'officeName', 'teams', 'teamOrder', 'seatOrder', 'coins', 'quests', 'achSettled', 'userStreak', 'dailyQuestsData'].map((k) => STORE_PREFIX + k));
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith(STORE_PREFIX) && !keep.has(k)) localStorage.removeItem(k);
   } catch { /* 저장소를 못 쓰면 그대로 */ }
@@ -1181,30 +1205,40 @@ let selectedId = params.get('select');   // 화면 점검용: ?demo&select=demo-
 let hoverId = null;
 let curWhiteboardBox = null;
 
-let prevSessionsAct = new Map();
+let prevWork = null;   // 직원별 { act, done } — 바로 앞 상태
+
+/**
+ * 일을 마치면(답을 끝낸 시각이 새로 생기면) 코인 15, 내가 승인하거나 답해서 다시 일하기 시작하면 5.
+ * 본창에서만 — 위젯 창과 휴대폰도 같은 소식을 받으므로 함께 세면 두세 번 쌓인다.
+ */
+function rewardWork(snap) {
+  if (REMOTE || WIDGET_WINDOW || SETTINGS_WINDOW) return;
+  const before = prevWork;
+  prevWork = new Map(snap.sessions.map((s) => [s.id, { act: s.act, done: Math.max(s.done || 0, before?.get(s.id)?.done || 0) }]));
+  settleDay(snap);
+  if (!before || appMode === 'office') return;
+  for (const s of snap.sessions) {
+    const p = before.get(s.id);
+    if (!p) continue;
+    if ((s.done || 0) > p.done) {
+      addCoins(15, T('작업 완료', 'Task completed'));
+      playRetroSound('coin');
+      const h = new Date().getHours();
+      if (h >= 22 || h < 6) markQuest('night_shift');
+    } else if ((p.act === 'asking' || p.act === 'waiting') && ACT[s.act]?.busy) {
+      addCoins(5, T('도구 승인 및 지시 전달', 'Tool approved'));
+      playRetroSound('coin');
+    }
+  }
+}
 
 function onSnapshot(snap) {
   if (!snap || !Array.isArray(snap.sessions)) return;
 
-  // 작업 완료 감지 시 코인 보상 & 야근 업적 확인
-  if (appMode !== 'office' && prevSessionsAct.size > 0) {
-    for (const s of snap.sessions) {
-      const prev = prevSessionsAct.get(s.id);
-      if (prev && ['writing', 'running', 'working', 'searching'].includes(prev) && ['idle', 'waiting', 'asking'].includes(s.act)) {
-        addCoins(15, T('작업 완료', 'Task completed'));
-        playRetroSound('coin');
-        const h = new Date().getHours();
-        if (h >= 22 || h < 6) markQuest('night_shift');
-      } else if (prev === 'asking' && ['writing', 'running', 'working', 'searching'].includes(s.act)) {
-        addCoins(5, T('도구 승인 및 지시 전달', 'Tool approved'));
-        playRetroSound('coin');
-      }
-    }
-  }
-  prevSessionsAct = new Map(snap.sessions.map((s) => [s.id, s.act]));
-
+  rewardWork(snap);
   ensureSessionsGender(snap.sessions);
   data = snap;
+  noteHabits();
   skew = (snap.now || Date.now()) - Date.now();
   if (SETTINGS_WINDOW) { refreshSettings(); return; }
   if (WIDGET_WINDOW) { renderPet(); return; }
@@ -1215,6 +1249,7 @@ function onSnapshot(snap) {
   if (selectedId && !drawerFolded && document.hasFocus()) markSeen(data.sessions.find((s) => s.id === selectedId));   // 열어 놓고 보는 중에 끝난 일
   if (selectedId) renderPanel();
   renderInbox();
+  renderBroadcast();
   onChatSnapshot();
   if (whiteboardModalEl && !whiteboardModalEl.hidden) renderWhiteboardCards();
   if (achieveModalEl && !achieveModalEl.hidden) renderAchieveModal();
@@ -1231,7 +1266,7 @@ const ACT = {
   searching:  { label: T('찾는 중', 'Searching'),              pose: 'type',  screen: 'search', bubble: 'normal',  tone: '#a8e6a1', busy: true },
   writing:    { label: T('코드 작성', 'Writing code'),         pose: 'type',  screen: 'code',   bubble: 'normal',  tone: '#ffd27a', busy: true },
   running:    { label: T('명령 실행', 'Running'),              pose: 'run',   screen: 'term',   bubble: 'normal',  tone: '#7dffa0', busy: true },
-  browsing:   { label: T('웹 검색', 'Web search'),             pose: 'type',  screen: 'web',    bubble: 'normal',  tone: '#a9c8ff', busy: true },
+  browsing:   { label: T('웹 보는 중', 'On the web'),             pose: 'type',  screen: 'web',    bubble: 'normal',  tone: '#a9c8ff', busy: true },
   delegating: { label: T('인턴 지휘', 'Leading interns'),      pose: 'type',  screen: 'team',   bubble: 'normal',  tone: '#d7a6ff', busy: true },
   planning:   { label: T('계획 정리', 'Planning'),             pose: 'think', screen: 'todo',   bubble: 'thought', tone: '#ffd27a', busy: true },
   working:    { label: T('작업 중', 'Working'),                pose: 'type',  screen: 'code',   bubble: 'normal',  tone: '#ffd27a', busy: true },
@@ -1250,7 +1285,7 @@ const actOf = (s) => ACT[s.act] || ACT.working;
  */
 function sessionStatus(s) {
   if (!s) return { label: T('대기', 'Idle'), icon: '☕' };
-  if (needsReview(s)) return { label: REVIEW_LABEL, icon: '📋' };
+  if (needsReview(s)) return { label: reviewLabel(s), icon: s.ask ? '❓' : '📋' };
   if (s.act === 'away') return { label: T('퇴근', 'Gone home'), icon: '🌙' };
   if (s.act === 'sleeping') return { label: T('졸음', 'Dozing'), icon: '💤' };
   const a = actOf(s);
@@ -1946,7 +1981,7 @@ function feedCatTreat(type) {
 
   playRetroSound('cat');
   playRetroSound('purr');
-  recordDailyQuestProgress('daily_cat', 1);
+  recordDailyQuestProgress('daily_cat');
   markQuest('cat_treat_master');
 
   for (const cat of (officeCats || [])) {
@@ -2164,28 +2199,12 @@ function getAdoptedCatTypes() {
   return [];
 }
 
-const TEST_COIN_KEY = STORE_PREFIX + 'test_coins_100k_v1';
-
+/** 가진 코인. 처음 설치하면 0개에서 시작한다(실제로 일한 만큼 모은다). 체험 화면만 상점을 눌러 볼 수 있게 넉넉히. */
 function getCoins() {
-  if (remoteShare && typeof remoteShare.coins === 'number') {
-    return remoteShare.coins;
-  }
-  const boosted = localStorage.getItem(TEST_COIN_KEY);
-  if (!boosted) {
-    try {
-      localStorage.setItem(TEST_COIN_KEY, '1');
-      const cur = parseInt(localStorage.getItem(COIN_KEY) || '0', 10);
-      const target = Math.max(cur, 100000);
-      localStorage.setItem(COIN_KEY, String(target));
-      return target;
-    } catch {}
-  }
-  const v = localStorage.getItem(COIN_KEY);
-  if (v === null) {
-    // 테스트 지원금: 기본 100,000 코인 지급
-    try { localStorage.setItem(COIN_KEY, '100000'); } catch {}
-    return 100000;
-  }
+  if (remoteShare && typeof remoteShare.coins === 'number') return remoteShare.coins;
+  let v = null;
+  try { v = localStorage.getItem(COIN_KEY); } catch { /* 저장소를 못 쓰면 처음 값 */ }
+  if (v === null) return DEMO ? 100000 : 0;
   return parseInt(v, 10) || 0;
 }
 
@@ -2980,7 +2999,7 @@ function drawServerRack(x, y, t) {
   curFurnitureBoxes.push({
     id: 'server_rack',
     x, y, w: 14, h: 28,
-    name: T('🖧 엔터프라이즈 미니 서버 랙 (가동률 99.99%)', '🖧 Enterprise Mini Server Rack (99.99% Uptime)')
+    name: T('🖧 엔터프라이즈 미니 서버 랙', '🖧 Enterprise Mini Server Rack')
   });
   // 19인치 서버 랙 메탈 바디
   R(x, y, 14, 28, '#0f172a');
@@ -5420,52 +5439,6 @@ function drawSnowflakes(t) {
   ctx.restore();
 }
 
-let devCelebrationConfetti = [];
-function triggerDevCelebration(title = '개발 마일스톤 달성!') {
-  playRetroSound('done');
-  playRetroSound('buy');
-  showToast(`🎉 ${title}`, '🎉');
-  for (let i = 0; i < 40; i++) {
-    devCelebrationConfetti.push({
-      x: Math.random() * logicalW,
-      y: -Math.random() * 20,
-      vx: (Math.random() - 0.5) * 1.6,
-      vy: 0.8 + Math.random() * 1.4,
-      color: ['#f43f5e', '#38bdf8', '#facc15', '#a855f7', '#22c55e', '#fb923c'][Math.floor(Math.random() * 6)],
-      size: Math.random() > 0.5 ? 2 : 3,
-      life: 2800,
-      birth: Date.now()
-    });
-  }
-  const quotes = [
-    T('🎉 배포 성공! 무결성 100%!', '🎉 Deployment Succeeded!'),
-    T('🚀 Git 커밋 완료! 완벽합니다.', '🚀 Git Commit Complete!'),
-    T('✨ 모든 테스트 올그린 통과!', '✨ All Tests Passed Green!'),
-    T('🍻 오늘 업무 대성공!', '🍻 Work Done! Cheers!')
-  ];
-  const list = visibleSessions();
-  list.slice(0, 3).forEach((s, idx) => {
-    setTimeout(() => {
-      s.text = quotes[idx % quotes.length];
-      s.bubbleUntil = Date.now() + 4500;
-    }, idx * 250);
-  });
-}
-
-function drawCelebrationConfetti(t) {
-  if (devCelebrationConfetti.length === 0) return;
-  const now = Date.now();
-  devCelebrationConfetti = devCelebrationConfetti.filter((c) => now - c.birth < c.life);
-  ctx.save();
-  for (const c of devCelebrationConfetti) {
-    c.y += c.vy;
-    c.x += c.vx + Math.sin(t / 200 + c.y / 10) * 0.4;
-    ctx.fillStyle = c.color;
-    ctx.fillRect(Math.round(c.x * U), Math.round(c.y * U), Math.round(c.size * U), Math.round(c.size * U));
-  }
-  ctx.restore();
-}
-
 function drawMonsteraPlant(x, y, t) {
   curFurnitureBoxes.push({ id: 'monstera_plant', x, y, w: 14, h: 20, name: T('🌿 몬스테라 관엽식물', '🌿 Monstera Plant') });
   // 테라코타 화분
@@ -5635,6 +5608,7 @@ function petOfficeCat(cat) {
                    T('골골송... 💕', 'Purrr... 💕');
   cat.bubbleTimer = 2600;
   addCatGrowthBonus(cat.type, 1);
+  recordDailyQuestProgress('daily_cat');
 
   if (bonus > 0) {
     showToast(T(`💕 ${cat.name}(이)가 기분 좋게 골골송을 부릅니다! (일일 첫 교감: +10🪙, 친밀도: ${officeCatState.affection}%)`, `💕 ${cat.name} purrs happily! (+10🪙, Affection: ${officeCatState.affection}%)`), '🐱');
@@ -6411,6 +6385,7 @@ function refillCatFood(b) {
     addCatGrowthBonus(cType, 1);
   }
   addCoins(5, T('사료 리필 보너스', 'Refilled food bonus'));
+  recordDailyQuestProgress('daily_cat');
   shareToApp();
   playRetroSound('coin');
   spawnHearts(b.x + 8, b.y + 3);
@@ -6426,6 +6401,7 @@ function refillCatFood(b) {
 }
 
 function interactFurniture(b) {
+  if (!b.id.startsWith('cat_')) recordDailyQuestProgress('daily_furniture');
   if (b.id === 'cat_tower') {
     playRetroSound('cat');
     spawnHearts(b.x + 8, b.y + 3);
@@ -6451,17 +6427,14 @@ function interactFurniture(b) {
     playRetroSound('arcade');
     spawnHearts(b.x + 9, b.y + 8);
     openArcadeModal();
-    recordDailyQuestProgress('daily_furniture', 1);
   } else if (b.id === 'xmas_tree') {
     playRetroSound('buy');
     spawnHearts(b.x + 8, b.y + 6, 'sparkle');
     showToast(T('🎄 반짝반짝! 크리스마스 트리가 영롱한 불빛을 냅니다. 메리 크리스마스! ✨', '🎄 Merry Christmas!'), '🎄');
-    recordDailyQuestProgress('daily_furniture', 1);
   } else if (b.id === 'snow_globe') {
     playRetroSound('coin');
     spawnHearts(b.x + 6, b.y + 4, 'sparkle');
     showToast(T('🔮 스노우볼을 살짝 흔들자 반짝이는 펄 눈송이가 흩날립니다.', '🔮 Shook the snow globe!'), '🔮');
-    recordDailyQuestProgress('daily_furniture', 1);
   } else if (b.id === 'vending_machine') {
     playRetroSound('vending');
     spawnHearts(b.x + 9, b.y + 12);
@@ -6499,14 +6472,13 @@ function interactFurniture(b) {
     spawnHearts(b.x + 7, b.y + 12);
     addCoins(5, T('서버 정기 점검 보너스', 'Server maintenance bonus'));
     playRetroSound('coin');
-    showToast(T('🖧 서버 정기 점검 완료! 가동률 99.99% 정상 (+5🪙)', '🖧 Server maintenance complete! 99.99% Uptime (+5🪙)'), '🖧');
+    showToast(T('🖧 서버 정기 점검 완료! (+5🪙)', '🖧 Server maintenance complete! (+5🪙)'), '🖧');
   } else if (b.id === 'coffee_table') {
     playRetroSound('coffee');
     spawnHearts(b.x + 8, b.y + 6);
     showToast(T('🍵 따뜻한 허브티 한 잔의 여유를 즐깁니다. 머리가 맑아집니다.', '🍵 Enjoying a hot cup of herbal tea.'), '🍵');
   } else if (b.id === 'turntable') {
     toggleTurntableLofi(b);
-    recordDailyQuestProgress('daily_furniture', 1);
   } else if (b.id === 'bean_bag') {
     playRetroSound('stretch');
     spawnHearts(b.x + 9, b.y + 6);
@@ -6615,16 +6587,23 @@ function drawWall(t) {
   if (isFurniturePlaced('snow_globe')) drawSnowGlobe(pw + 30, WALL_H - 12, t);
 }
 
+function boardCounts() {
+  const n = { mine: 0, work: 0, rest: 0 };
+  for (const s of data.sessions) n[boardCol(s)]++;
+  return n;
+}
+
+/** 벽의 팀 현황판: 줄마다 내 차례(빨강)·일하는 중(주황)·쉬는 중(회색) 직원 수만큼 칸을 채운다(여섯까지). */
 function drawWhiteboard(x, y) {
-  // 알루미늄 프레임 & 보드 본체
   R(x - 1, y - 1, 24, 18, PAL.frameDark);
   R(x, y, 22, 16, '#f8fafc');
-  // 보드 헤더 라인
   R(x + 2, y + 2, 8, 1, '#3b82f6');
-  // 미니 할 일 체크리스트
-  P(x + 3, y + 5, '#10b981'); R(x + 6, y + 5, 12, 1, '#94a3b8');   // 완료 항목
-  P(x + 3, y + 8, '#f59e0b'); R(x + 6, y + 8, 10, 1, '#64748b');   // 진행 중 항목
-  P(x + 3, y + 11, '#cbd5e1'); R(x + 6, y + 11, 8, 1, '#cbd5e1');  // 대기 항목
+  const n = boardCounts();
+  [['mine', '#ef4444'], ['work', '#f59e0b'], ['rest', '#94a3b8']].forEach(([key, color], row) => {
+    const ly = y + 4 + row * 3;
+    R(x + 2, ly + 1, 18, 1, '#e2e8f0');
+    for (let i = 0; i < Math.min(6, n[key]); i++) R(x + 2 + i * 3, ly, 2, 2, color);
+  });
   // 하단 펜 받침대 & 펜·지우개
   R(x + 2, y + 15, 18, 1, '#94a3b8');
   P(x + 4, y + 14, '#ef4444'); P(x + 6, y + 14, '#3b82f6'); P(x + 8, y + 14, '#10b981');
@@ -6968,6 +6947,11 @@ function drawPerson(x, y, L, pose, t, s) {
   drawArms(bx, by, L, pose, t, isStretching);
 }
 
+const BLUSH = 'rgba(244, 104, 130, 0.5)';
+/** 안경테 색: 갈색, 피부가 어두우면 묻히지 않게 금색. */
+const rimOf = (skin) => (parseInt(skin.slice(1, 3), 16) < 0xb8 ? '#e6bd62' : '#8a4b2a');
+/** 볼터치. 안경을 썼으면 테에 겹치지 않게 그 아래에. */
+const blush = (hx, hy, L) => (L.glasses ? P(hx + 4, hy + 6, BLUSH) : P(hx + 5, hy + 5, BLUSH));
 function drawHead(hx, hy, L, pose, t, isStretching = false, s = null) {
   R(hx, hy, 8, 8, L.skin);
 
@@ -6980,7 +6964,7 @@ function drawHead(hx, hy, L, pose, t, isStretching = false, s = null) {
       // 1. 찰랑이는 실키 롱 스트레이트 (Straight Long Hair)
       R(hx - 2, hy + 2, 3, 9, L.hair);
       R(hx + 1, hy + 6, 2, 4, L.hair);
-      R(hx + 5, hy + 2, 3, 1, L.hair);
+      R(hx + 2, hy + 2, 2, 1, L.hair);
       P(hx - 1, hy + 5, shade(L.hair, 1.2));
     } else if (style === 1) {
       // 2. 풍성한 글래머러스 웨이브 펌 (Glamorous Wavy Perm)
@@ -6988,7 +6972,7 @@ function drawHead(hx, hy, L, pose, t, isStretching = false, s = null) {
       R(hx - 3, hy + 4, 2, 3, L.hair);
       R(hx - 1, hy + 8, 3, 3, L.hair);
       R(hx + 1, hy + 6, 2, 4, L.hair);
-      R(hx + 5, hy + 2, 3, 1, L.hair);
+      R(hx + 2, hy + 2, 2, 1, L.hair);
       P(hx + 2, hy + 9, shade(L.hair, 1.25));
       P(hx - 2, hy + 5, shade(L.hair, 1.2));
     } else if (style === 2) {
@@ -6996,7 +6980,7 @@ function drawHead(hx, hy, L, pose, t, isStretching = false, s = null) {
       R(hx - 3, hy + 1, 4, 8, L.hair);
       R(hx - 4, hy + 3, 2, 4, L.hair);
       R(hx + 1, hy - 2, 6, 1, L.hair);
-      R(hx + 5, hy + 1, 3, 2, L.hair);
+      R(hx + 2, hy + 2, 2, 1, L.hair);
       R(hx, hy + 6, 3, 4, L.hair);
       P(hx - 2, hy + 3, shade(L.hair, 1.25));
       P(hx - 3, hy + 5, shade(L.hair, 0.8));
@@ -7005,7 +6989,7 @@ function drawHead(hx, hy, L, pose, t, isStretching = false, s = null) {
       R(hx - 2, hy + 2, 3, 8, L.hair);
       R(hx - 3, hy + 1, 3, 2, L.hair);
       P(hx - 2, hy, '#38bdf8');
-      R(hx + 5, hy + 2, 2, 1, L.hair);
+      R(hx + 2, hy + 2, 2, 1, L.hair);
       R(hx, hy + 7, 3, 3, L.hair);
     } else if (style === 4) {
       // 5. 리본 하이 포니테일 (Bouncy High Ponytail with Rose Ribbon)
@@ -7014,7 +6998,7 @@ function drawHead(hx, hy, L, pose, t, isStretching = false, s = null) {
       const ponyBob = (pose === 'run' && tick(t, 220, 2) === 1) ? -1 : 0;
       R(hx - 4, hy + 3 + ponyBob, 2, 6, L.hair);
       R(hx - 3, hy + 8 + ponyBob, 2, 2, L.hair);
-      R(hx + 5, hy + 2, 3, 1, L.hair);
+      R(hx + 2, hy + 2, 2, 1, L.hair);
     } else if (style === 5) {
       // 6. 러블리 트윈테일 양갈래 (Cute Twin Tails / Pigtails)
       R(hx - 3, hy + 2, 2, 2, L.hair);
@@ -7022,7 +7006,7 @@ function drawHead(hx, hy, L, pose, t, isStretching = false, s = null) {
       R(hx - 3, hy + 4, 2, 5, L.hair);
       R(hx + 1, hy + 5, 2, 5, L.hair);
       P(hx + 2, hy + 5, '#fb7185');
-      R(hx + 5, hy + 2, 3, 1, L.hair);
+      R(hx + 2, hy + 2, 2, 1, L.hair);
     } else if (style === 6) {
       // 7. 청순한 사이드 땋은 머리 (Side Braid / French Braid)
       R(hx - 2, hy + 2, 3, 6, L.hair);
@@ -7031,38 +7015,37 @@ function drawHead(hx, hy, L, pose, t, isStretching = false, s = null) {
       P(hx + 3, hy + 8, shade(L.hair, 1.25));
       R(hx + 1, hy + 10, 2, 2, L.hair);
       P(hx + 2, hy + 11, '#f59e0b');
-      R(hx + 5, hy + 2, 3, 1, L.hair);
+      R(hx + 2, hy + 2, 2, 1, L.hair);
     } else if (style === 7) {
       // 8. 단아한 롱 C컬 펌 (Elegant Long C-Curl Perm)
       R(hx - 2, hy + 2, 3, 7, L.hair);
       R(hx + 1, hy + 6, 2, 3, L.hair);
       R(hx + 2, hy + 8, 3, 2, L.hair);
-      R(hx + 5, hy + 2, 3, 1, L.hair);
+      R(hx + 2, hy + 2, 2, 1, L.hair);
       P(hx + 3, hy + 9, shade(L.hair, 1.2));
     } else if (style === 8) {
       // 9. 허리까지 내려오는 울트라 롱헤어 (Waist-Length Flowing Hair)
       R(hx - 2, hy + 2, 4, 10, L.hair);
       R(hx - 1, hy + 11, 3, 2, L.hair);
       R(hx + 1, hy + 6, 2, 6, L.hair);
-      R(hx + 5, hy + 2, 3, 1, L.hair);
+      R(hx + 2, hy + 2, 2, 1, L.hair);
       P(hx - 1, hy + 4, shade(L.hair, 1.25));
       P(hx - 1, hy + 8, shade(L.hair, 1.2));
     } else {
       // 10. 내추럴 볼륨 단발 & 사이드 웨이브 (Chic Voluminous Bob)
       R(hx - 2, hy + 2, 3, 6, L.hair);
-      R(hx + 5, hy + 2, 3, 2, L.hair);
+      R(hx + 2, hy + 2, 2, 2, L.hair);
       R(hx + 1, hy + 6, 3, 2, L.hair);
-      P(hx + 5, hy + 1, '#a855f7');
+      P(hx + 2, hy + 1, '#a855f7');
     }
-    // 발그레한 볼터치
-    P(hx + 5, hy + 5, '#fda4af');
+    blush(hx, hy, L);
   } else {
     // 남자 기본 헤어 (댄디 숏컷, 가르마, 투블럭/스포티)
     R(hx, hy - 1, 8, 3, L.hair);
     R(hx - 1, hy, 3, 5, L.hair);
     const style = (L.hairStyle || 0) % 3;
     if (style === 0) {
-      R(hx + 5, hy + 1, 3, 2, L.hair);
+      R(hx + 2, hy + 2, 2, 1, L.hair);
     } else if (style === 1) {
       R(hx + 1, hy - 2, 5, 1, L.hair);
       R(hx + 4, hy + 1, 3, 1, L.hair);
@@ -7073,35 +7056,23 @@ function drawHead(hx, hy, L, pose, t, isStretching = false, s = null) {
     }
   }
 
-  // 📊 컨텍스트 포화 시각 효과 (땀방울 & 얼음주머니)
-  if (s && s.ctx) {
-    const ctxPct = s.ctx / ctxLimit(s);
-    if (ctxPct >= 0.85) {
-      const swTick = tick(t, 600, 2);
-      P(hx + 8, hy + 2 + swTick, '#38bdf8');
-      if (swTick === 1) P(hx + 8, hy + 4, '#0284c7');
-    }
-    if (ctxPct >= 0.90) {
-      R(hx + 2, hy - 4, 4, 3, '#a5f3fc');
-      P(hx + 3, hy - 5, '#06b6d4');
-      P(hx + 4, hy - 5, '#0891b2');
-    }
-  }
-
-  if (isStretching) {
-    // 기지개 켤 때 활짝 웃는 눈 (^ ^)
-    P(hx + 5, hy + 3, '#2a1d17'); P(hx + 7, hy + 3, '#2a1d17');
-    P(hx + 6, hy + 2, '#2a1d17');
-  } else {
-    const closed = pose === 'sleep' || (t + L.blink) % 3200 < 130;
-    if (closed) R(hx + 5, hy + 4, 2, 1, '#3a2a22');
-    else R(hx + 6, hy + 3, 1, 2, '#2a1d17');
-  }
-
+  // 안경: 둥근 테와 귀로 가는 다리만. 렌즈를 칠하면 커다란 흰자처럼 보이고, 테를 눈에 붙이면 안대처럼 보인다
   if (L.glasses) {
-    R(hx + 5, hy + 2, 3, 1, '#2d2d38');
-    R(hx + 5, hy + 5, 3, 1, '#2d2d38');
-    P(hx + 5, hy + 3, '#2d2d38'); P(hx + 5, hy + 4, '#2d2d38');
+    const rim = rimOf(L.skin);
+    R(hx + 5, hy + 2, 3, 1, rim); R(hx + 5, hy + 5, 3, 1, rim);
+    R(hx + 4, hy + 3, 1, 2, rim); R(hx + 8, hy + 3, 1, 2, rim);
+    R(hx + 2, hy + 3, 2, 1, rim);
+  }
+  const closed = isStretching || pose === 'sleep' || (t + L.blink) % 3200 < 130;
+  if (closed) R(hx + 5, hy + 4, 2, 1, '#3a2a22');
+  else R(hx + 6, hy + 3, 1, 2, '#2a1d17');
+
+  // 대화 길이가 거의 찼으면 머리에 얼음주머니(땀방울은 눈물처럼 보여 쓰지 않는다)
+  if (s?.ctx && s.ctx / ctxLimit(s) >= 0.85) {
+    R(hx + 1, hy - 3, 6, 2, '#bfe6f5');
+    R(hx + 2, hy - 4, 4, 1, '#d9f2fb');
+    R(hx + 1, hy - 2, 6, 1, '#93c9e2');
+    R(hx + 3, hy - 5, 2, 1, '#d9574a');   // 마개
   }
   P(hx + 6, hy + 6, (pose === 'raise' || isStretching) ? '#b0473b' : shade(L.skin, 0.8));   // 입
 }
@@ -7135,10 +7106,10 @@ function drawArms(bx, by, L, pose, t, isStretching = false) {
       if (isStretching) {
         // \o/ 으라차 기지개: 양팔을 번쩍 위로 뻗음
         const b = tick(t, 350) ? 1 : 0;
-        R(bx + 3, by - 6 + b, 2, 9, sleeve);  // 왼팔
-        R(bx + 3, by - 8 + b, 2, 2, skin);    // 왼손
-        R(bx + 8, by - 6 + b, 2, 9, sleeve);  // 오른팔
-        R(bx + 8, by - 8 + b, 2, 2, skin);    // 오른손
+        for (const ax of [bx - 2, bx + 9]) {   // 머리 양옆으로(얼굴을 가리지 않게)
+          R(ax, by - 6 + b, 2, 9 - b, sleeve);
+          R(ax, by - 8 + b, 2, 2, skin);
+        }
       } else {
         // ☕ 커피 머그잔 홀짝이기 & 모락모락 김
         R(bx + 6, by + 4, 4, 2, sleeve);
@@ -7152,8 +7123,10 @@ function drawArms(bx, by, L, pose, t, isStretching = false) {
     }
     case 'raise': {
       const b = tick(t, 260);
-      R(bx + 5 + b, by - 10, 2, 12, sleeve);
-      R(bx + 5 + b, by - 12, 2, 2, skin);   // 흔드는 손
+      R(bx + 6, by + 1, 4, 2, sleeve);
+      R(bx + 9, by - 5, 2, 7, sleeve);        // 얼굴 앞쪽으로 든 팔
+      R(bx + 9 + b, by - 9, 2, 4, sleeve);
+      R(bx + 9 + b, by - 11, 2, 2, skin);     // 흔드는 손
       break;
     }
     case 'sleep':
@@ -7264,8 +7237,7 @@ function drawOverlay(t) {
   drawAmbientLighting(t);
   drawFloatingHearts(t);
   drawSnowflakes(t);
-  drawCelebrationConfetti(t);
-  updateMeetingChat(t);
+  if (!getQuest('meeting_master') && (data.sessions || []).filter((s) => s.act !== 'away' && !isDispatchedEmployee(s)).length >= 2) markQuest('meeting_master');   // 늘 앉아 있는 파견 직원은 빼고
   drawCatOverlays(t);
   for (const d of desks) drawDeskBubble(d, t);   // 말풍선은 맨 위에
 }
@@ -7367,9 +7339,9 @@ function drawNameplate(d) {
   ctx.fillText(name, cx, y);
 
   ctx.font = `500 ${fontSmall}px ${FONT}`;
-  const dur = s.since ? ' · ' + fmtDur(now() - s.since) : '';
+  const dur = s.since && !s.noNews ? ' · ' + fmtDur(now() - s.since) : '';
   const prog = progressOf(s);
-  const label = mark === 'review' ? REVIEW_LABEL : d.pos?.where === 'lounge' ? T('휴게실', 'In the lounge') : d.pos?.where === 'meeting' ? T('회의 중', 'In a meeting') : a.label;
+  const label = mark === 'review' ? reviewLabel(s) : d.pos?.where === 'lounge' ? T('휴게실', 'In the lounge') : d.pos?.where === 'meeting' ? T('회의 중', 'In a meeting') : a.label;
   const status = ellipsize(label + (prog && mark !== 'review' && U >= 2 ? ` ${prog.done}/${prog.total}` : '') + dur, maxW);
   const y2 = y + fontName + 3;
   ctx.fillStyle = 'rgba(0,0,0,0.6)';
@@ -7534,7 +7506,7 @@ function drawDeskBubble(d, t) {
   } else if (a.bubble === 'thought') {
     text += '.'.repeat(1 + tick(t, 450, 3));
   } else if (review && now() - s.done >= 8000) {   // 마친 직후 8초는 아래의 보고 말풍선
-    drawBubble(cx, ay, '📋 ' + REVIEW_LABEL, BUBBLE.review, t, CELL_W * U - 6);
+    drawBubble(cx, ay, s.ask ? '❓ ' + askShort(s) : '📋 ' + REVIEW_LABEL, BUBBLE.review, t, CELL_W * U - 6);
     return;
   } else if (s.act === 'idle') {
     // 대기/완료 상태:
@@ -7552,11 +7524,6 @@ function drawDeskBubble(d, t) {
           drawBubble(cx, ay, text, BUBBLE.thought, t, CELL_W * U - 6);
           return;
         }
-      }
-      const line = meetingLineOf(s, t);
-      if (line) {
-        drawBubble(cx, ay, line, BUBBLE.normal, t, CELL_W * U - 6);
-        return;
       }
       const hashVal = hash(s.id);
       const cycle = ((t + hashVal * 251) % 30000) / 1000;
@@ -7735,9 +7702,8 @@ function drawInternChips(d) {
 
 let lastFrame = 0;
 let windowHidden = false;   // PC 앱이 알림 영역으로 숨었을 때(true)는 캔버스를 그리지 않는다
-function frame(ts) {
-  initUpdateNews();
-requestAnimationFrame(frame);
+function frame(ts) {   // 1초에 수십 번 — 여기서 버튼을 잇거나 창을 준비하지 않는다(처리기가 끝없이 쌓인다)
+  requestAnimationFrame(frame);
   if (SETTINGS_WINDOW || windowHidden || document.visibilityState === 'hidden') return;
   if (ts - lastFrame < 33) return;   // 약 30fps면 충분
   lastFrame = ts;
@@ -7809,6 +7775,21 @@ function fmtDur(ms) {
   if (h >= 24) return T(`${Math.floor(h / 24)}일`, `${Math.floor(h / 24)}d`);
   return m % 60 ? T(`${h}시간 ${m % 60}분`, `${h}h ${m % 60}m`) : T(`${h}시간`, `${h}h`);
 }
+
+/** 이번 지시에 걸린 시간: 일하는 중이면 "12분째", 마쳤으면 "12분 걸림". 1분이 안 되거나 모르면 빈 글. */
+function jobTime(s) {
+  if (!s.job || s.act === 'failed') return '';
+  const waits = isWaiting(s), busy = !waits && actOf(s).busy;
+  if (!s.done && !waits && !busy) return '';
+  const ms = (s.done || (waits ? s.since : Math.min(now(), s.last + 30 * 60e3))) - s.job;   // 30분 넘게 조용하면 앱도 더 세지 않는다
+  if (ms < 60e3) return '';
+  return s.done ? T(`${fmtDur(ms)} 걸림`, `took ${fmtDur(ms)}`) : T(`${fmtDur(ms)}째`, `${fmtDur(ms)} so far`);
+}
+
+/** 자리에만 앉혀 둔 파견 직원: 앱을 켠 뒤 온 소식이 없어 시각을 지어내지 않는다. */
+const NO_NEWS = T('아직 소식 없음', 'No news yet');
+/** 상세의 "마지막 활동" 칸. */
+const lastLine = (s) => (s.noNews ? NO_NEWS : s.last ? `${fmtTime(s.last)} (${fmtAgo(now() - s.last)})` : '-');
 
 /** "3분 전" / "3m ago" — 영어는 "just now ago" 가 되지 않게. */
 function fmtAgo(ms) {
@@ -7946,7 +7927,7 @@ function renderWidget() {
     ic.title = titleText;
     row.title = titleText;
     row.append(ic, elem('div', 'nm', displayName(s)),
-      elem('div', 'tm', s.act === 'away' ? T('퇴근', 'Gone home') : fmtDur(now() - (s.since || s.last)) + (a.wait ? T(' 기다림', ' wait') : '')), tx);
+      elem('div', 'tm', s.act === 'away' ? T('퇴근', 'Gone home') : s.noNews ? NO_NEWS : fmtDur(now() - (s.since || s.last)) + (a.wait ? T(' 기다림', ' wait') : '')), tx);
     row.addEventListener('click', () => { setWidget(false); setTimeout(() => selectSession(s.id), REMOTE ? 0 : 300); });
     return row;
   });
@@ -9316,6 +9297,11 @@ function drawShimejiPerson(x, y, L, vx, t, s, state) {
     R(x + 6, torsoY + 1, 1, 9, shade(L.shirt, 0.82));
   }
 
+  // 팔: 소매 + 손(책상에 앉은 모습과 같은 긴소매)
+  const sleeve = shade(L.shirt, 0.9);
+  const arm = (ax, ay, h) => { R(ax, ay, 2, h - 2, sleeve); R(ax, ay + h - 2, 2, 2, L.skin); };
+  const mug = (mx, my) => { R(mx, my, 3, 4, '#f2f2f2'); R(mx, my, 3, 1, '#6b3e22'); R(mx + 3, my + 1, 1, 2, '#d5d5d5'); };
+
   // 2. 머리
   let headBob = 0;
   if (isWalking) headBob = (step % 2 === 0 ? 0 : 1);
@@ -9329,22 +9315,19 @@ function drawShimejiPerson(x, y, L, vx, t, s, state) {
   } else if (isSipping) {
     // 커피 홀짝: 눈 감고 흐뭇하게 (^ ^ 표정)
     drawHead(hx, hy, L, 'sleep', t, false, s);
-    P(hx + 5, hy + 5, '#fda4af');
-    P(hx + 6, hy + 5, '#f43f5e');
+    blush(hx, hy, L);
   } else if (isPetting) {
     // 고양이를 내려다보며 흐뭇한 눈웃음 (^ ^) & 발그레한 볼
     drawHead(hx + 1, hy, L, 'sleep', t, false, s);
-    P(hx + 5, hy + 5, '#fda4af');
-    P(hx + 6, hy + 5, '#f43f5e');
+    blush(hx + 1, hy, L);
   } else if (isHumming) {
     // 콧노래: 눈 감고 음악을 음미하는 편안한 표정
     drawHead(hx, hy, L, 'sleep', t, false, s);
-    P(hx + 5, hy + 5, '#fda4af');
+    blush(hx, hy, L);
   } else if (isWaving) {
     // 손 흔들기: 밝은 눈망울과 방긋 미소 & 볼터치
     drawHead(hx, hy, L, 'idle', t, false, s);
-    P(hx + 4, hy + 5, '#fda4af');
-    P(hx + 6, hy + 5, '#fda4af');
+    blush(hx, hy, L);
   } else if (isThinking) {
     // 생각하기: 살짝 고개를 갸웃
     drawHead(hx, hy - 1, L, 'idle', t, false, s);
@@ -9358,75 +9341,68 @@ function drawShimejiPerson(x, y, L, vx, t, s, state) {
   // 4. 팔 및 소품 (커피 머그컵, 기지개, 쓰다듬기, 손흔들기, 생각하기, 콧노래 등)
   if (isPetting) {
     // 다정하게 손을 뻗어 고양이 머리 쓰다듬기 (부드러운 패팅 모션)
-    R(x - 1, y + 11, 2, 5, L.skin); // 뒷팔 무릎 지탱
+    arm(x - 1, y + 11, 5); // 뒷팔 무릎 지탱
     const stroke = tick(t, 320, 2); // 부드러운 패팅 모션
-    R(x + 5, y + 12, 3, 2, L.skin); // 뻗은 앞팔
+    R(x + 5, y + 12, 3, 2, sleeve); // 뻗은 앞팔
     R(x + 7, y + 13 + stroke, 4, 2, L.skin); // 고양이 머리를 쓰다듬는 손
     P(x + 10, y + 14 + stroke, shade(L.skin, 0.88));
   } else if (isWaving) {
     // 사용자에게 반갑게 손 흔들기
-    R(x - 1, y + 10, 2, 5, L.skin);
+    arm(x - 1, y + 10, 5);
     const waveTick = tick(t, 240, 2);
-    R(x + 7, y + 4, 2, 4, L.skin);
-    R(x + 6 + waveTick * 2, y + 2, 3, 3, L.skin);
-    P(x + 7 + waveTick * 2, y + 1, '#fde047'); // 반짝임
+    R(x + 8, y + 9, 3, 2, sleeve);
+    R(x + 10, y + 4, 2, 6, sleeve);        // 얼굴 옆으로 든 팔
+    R(x + 10 + waveTick, y + 1, 2, 3, L.skin);
   } else if (isThinking) {
     // 턱 괴고 궁리하기
-    R(x - 1, y + 10, 2, 5, L.skin);
-    R(x + 5, y + 11, 2, 4, L.skin);
-    R(x + 6, y + 8, 3, 3, L.skin);
+    arm(x - 1, y + 10, 5);
+    R(x + 5, y + 10, 2, 4, sleeve);
+    R(x + 6, y + 8, 2, 2, L.skin);
     // 머리 위 떠오르는 전구 (아이디어 💡)
-    const bulbBob = tick(t, 500, 2);
-    P(hx + 4, hy - 6 - bulbBob, '#fde047');
-    P(hx + 5, hy - 5 - bulbBob, '#fde047');
-    P(hx + 3, hy - 5 - bulbBob, '#fde047');
-    P(hx + 4, hy - 4 - bulbBob, '#eab308');
+    const by = hy - 9 - tick(t, 500, 2);
+    R(hx + 3, by, 3, 3, '#fde047');
+    P(hx + 3, by, '#fff6b8');
+    P(hx + 4, by + 3, '#9aa0ae');
   } else if (isHumming) {
     // 음악 리듬 타며 콧노래 (음표 🎵)
     const humArm = tick(t, 360, 2);
-    R(x - 1, y + 10 + humArm, 2, 5, L.skin);
-    R(x + 8, y + 10 - humArm, 2, 5, L.skin);
+    arm(x - 1, y + 10 + humArm, 5);
+    arm(x + 8, y + 10 - humArm, 5);
     const noteY = tick(t, 600, 3);
-    P(hx + 7, hy - 4 - noteY, '#a78bfa');
-    P(hx + 8, hy - 5 - noteY, '#a78bfa');
-    P(hx + 8, hy - 4 - noteY, '#c084fc');
-    P(hx + 6, hy - 3 - noteY, '#a78bfa');
+    R(hx + 10, hy - 4 - noteY, 1, 4, '#c4b5fd');   // 음표: 기둥·꼬리·머리
+    P(hx + 11, hy - 3 - noteY, '#c4b5fd');
+    R(hx + 9, hy - 1 - noteY, 2, 1, '#c4b5fd');
   } else if (isStretching) {
     // 양팔을 하늘 높이 번쩍!
-    R(x - 2, y + 2, 2, 8, L.skin);
-    R(x + 9, y + 2, 2, 8, L.skin);
+    for (const ax of [x - 1, x + 9]) { R(ax, y + 2, 2, 8, sleeve); R(ax, y, 2, 2, L.skin); }
   } else if (isCoffee) {
     // 양손으로 가슴 앞에 따뜻한 머그컵 받쳐 들기
-    R(x + 3, y + 10, 4, 3, L.skin);
-    R(x + 6, y + 8, 4, 5, '#ffffff'); // 머그컵 본체
-    P(x + 10, y + 9, '#ffffff');      // 머그 손잡이
-    R(x + 7, y + 9, 2, 3, '#78350f'); // 따뜻한 커피
+    R(x + 3, y + 11, 5, 2, sleeve);
+    mug(x + 9, y + 9);
+    R(x + 8, y + 11, 2, 2, L.skin);
     const steamY = tick(t, 450, 3);
-    P(x + 7, y + 6 - steamY, 'rgba(255,255,255,0.75)');
-    P(x + 8, y + 5 - steamY, 'rgba(255,255,255,0.5)');
-    R(x - 1, y + 10, 2, 5, L.skin);    // 뒷팔
+    P(x + 10, y + 7 - steamY, 'rgba(255,255,255,0.75)');
+    P(x + 11, y + 6 - steamY, 'rgba(255,255,255,0.5)');
+    arm(x - 1, y + 10, 5);    // 뒷팔
   } else if (isSitting) {
     // 무릎 위에 얹은 손 & 바닥 옆 머그잔과 김
-    R(x + 6, y + 15, 3, 2, L.skin);
-    R(x - 2, y + 19, 3, 4, '#ffffff');
-    R(x - 1, y + 20, 1, 2, '#78350f');
+    R(x + 3, y + 13, 3, 2, sleeve);
+    R(x + 6, y + 14, 2, 2, L.skin);
+    mug(x - 4, y + 19);
     const steamY = tick(t, 450, 3);
-    P(x - 1, y + 18 - steamY, 'rgba(255,255,255,0.7)');
+    P(x - 3, y + 17 - steamY, 'rgba(255,255,255,0.7)');
   } else if (state === 'jump') {
     // 깡총 뛸 때 양팔 살짝 벌리기
-    R(x - 2, y + 7, 2, 5, L.skin);
-    R(x + 9, y + 7, 2, 5, L.skin);
-    P(hx + 9, hy - 2, '#fde047');
-    P(hx + 10, hy - 3, '#fde047');
+    R(x - 1, y + 8, 2, 3, sleeve); R(x - 2, y + 6, 2, 2, L.skin);
+    R(x + 9, y + 8, 2, 3, sleeve); R(x + 10, y + 6, 2, 2, L.skin);
   } else if (isWalking) {
     // 걸을 때 자연스러운 팔 스윙
     const armSwing = (step === 0 ? 2 : step === 2 ? -2 : 0);
-    R(x + 8 + armSwing, y + 10, 2, 6, L.skin);
-    R(x - 1, y + 10, 2, 5, L.skin);
+    arm(x + 5 + armSwing, y + 10, 6);
   } else {
     // 서 있는 기본 자세
-    R(x - 1, y + 10, 2, 6, L.skin);
-    R(x + 8, y + 10, 2, 6, L.skin);
+    arm(x - 1, y + 10, 6);
+    arm(x + 8, y + 10, 6);
   }
 
   if (isLeft) {
@@ -9458,118 +9434,144 @@ function drawMeetingTable(x, y, t) {
   R(x + 35, y + 2, 5, 3, '#475569');
 }
 
-// 다자 협업 대화 연출
-let lastCollabTs = 0;
-let activeCollab = null;
+// ───────────────────────────── 📢 여러 직원에게 한 번에 지시 ─────────────────────────────
+let bcPicked = new Set();   // 고른 직원. 창을 열어 둔 사이 새로 온 직원은 저절로 고르지 않는다
+let bcSent = null;          // 방금 보낸 것 { ids, prev: {직원: 보내기 전 지시 시각}, fail: {직원: 이유} } — 줄마다 결과를 보여 준다
+let bcSig = '', bcBusy = false;
 
-/** 22초마다 회의 대사를 하나 고른다. 그리는 것은 책상 말풍선(drawDeskBubble)이 한다 — 같은 자리에 두 말풍선이 겹치지 않게. */
-function updateMeetingChat(t) {
-  const active = (data.sessions || []).filter((s) => s.act !== 'away');
-  if (active.length < 2) return;
-
-  if (t - lastCollabTs > 22000) {
-    lastCollabTs = t;
-    markQuest('meeting_master');
-    activeCollab = null;
-    if (rooms) return;   // 회의실이 있으면 실제로 맡긴 일만 말풍선으로(drawDeskBubble)
-    // 쉬는 직원끼리만 — 일하는 중이거나 답을 기다리는 직원의 말풍선은 가리지 않는다
-    const [s1, s2] = desks.map((d) => d.s).filter((s) => s.act === 'idle');
-    if (!s2) return;
-    const dialogues = [
-      { a: T("백엔드 API 규격 배포 완료했습니다! 🚀", "Backend API schema v2 deployed! 🚀"), b: T("확인 완료! 프론트엔드 연동 시작합니다 💻", "Got it! Starting frontend integration 💻") },
-      { a: T("핵심 로직 단위 테스트 작성 완료! ✅", "Unit tests for core logic done! ✅"), b: T("CI 파이프라인 자동 빌드 통과 확인! 🧪", "CI pipeline build passed! 🧪") },
-      { a: T("성능 최적화로 응답 속도 40% 개선 ⚡", "Optimized performance, 40% faster ⚡"), b: T("모바일 뷰에서도 매끄럽게 렌더링되네요 👍", "Rendering super smooth on mobile too 👍") },
-      { a: T("혹시 이 레거시 모듈 누가 짰는지 아세요? 🧐", "Do you know who wrote this legacy module? 🧐"), b: T("git blame 보니까... 저네요 죄송합니다 😅", "Checked git blame... it was me, sorry 😅") },
-      { a: T("이 버그 제 로컬에선 재현이 안 되는데요? 🤷‍♂️", "Can't reproduce this bug on my machine 🤷‍♂️"), b: T("캐시 지우고 시크릿 모드로 다시 켜보세요! 🪄", "Clear cache and open in incognito! 🪄") },
-      { a: T("오늘 배포하고 정시 퇴근 가시죠? 🏃‍♂️", "Deploy now and leave right on time? 🏃‍♂️"), b: T("금요일 배포는 금기입니다 참으세요! 🛑", "Friday deploys are cursed! Hold on! 🛑") },
-      { a: T("AI가 짠 코드 리뷰 중인데 감탄만 나옵니다 🤖", "Reviewing code written by AI, mind blown 🤖"), b: T("인간 개발자의 자리가 위태롭습니다... ☕", "Our developer jobs are on the line... ☕") }
-    ];
-    const d = dialogues[Math.floor(Math.random() * dialogues.length)];
-    activeCollab = { a: s1.id, b: s2.id, textA: d.a, textB: d.b, start: t };
-  }
+/** 이 직원에게 지금 보내면 언제 전달되나. ok 가 아니면 고를 수 없다. */
+function bcWhen(s) {
+  if (isVirtualSession(s)) return { ok: true, text: T('다음에 응답할 때 전달', 'On its next response') };
+  if (REMOTE ? !remoteState?.installed : !DEMO && !claudeConnected()) return { ok: false, text: T('Claude Code 연결 필요', 'Claude Code not connected') };
+  if (!canSay(s)) return { ok: false, text: T('PC를 쓰는 중이라 못 보내요', 'PC is in use') };
+  if (remoteOf(s.id)?.listen) return { ok: true, text: T('바로 전달', 'Right away') };
+  const a = actOf(s);
+  return { ok: true, text: handsBusy(s) || a.wait ? T('일을 마치면 전달', 'After its current task') : T('다음 답을 마치면 전달', 'After its next answer') };
 }
 
-/** 지금 이 직원이 할 회의 대사(앞 4초는 첫 사람, 뒤 4초는 둘째 사람). 없으면 null. */
-function meetingLineOf(s, t) {
-  const elapsed = activeCollab ? t - activeCollab.start : Infinity;
-  if (elapsed < 4000) return s.id === activeCollab.a ? activeCollab.textA : null;
-  if (elapsed < 8000) return s.id === activeCollab.b ? activeCollab.textB : null;
-  return null;
+/** 보낸 뒤의 결과: PC 가 알려 준 실제 상태(said)만 쓴다. */
+function bcResult(s) {
+  const fail = bcSent.fail[s.id], said = remoteOf(s.id)?.said;
+  if (fail) return { cls: 'bad', text: fail };
+  if (!said || said.t === bcSent.prev[s.id]) return { cls: '', text: T('보내는 중…', 'Sending…') };
+  if (said.state === 'delivered') return { cls: 'ok', text: T('✅ 전했어요', '✅ Delivered') };
+  if (said.state === 'dropped') return { cls: 'bad', text: T('PC를 쓰는 중이라 못 전했어요', 'Not delivered: PC is in use') };
+  return { cls: 'wait', text: '⏳ ' + bcWhen(s).text };
 }
 
-// 📢 브로드캐스트 모달
+const bcList = () => (data.sessions || []).filter((s) => s.act !== 'away');
+
 function openBroadcastModal() {
   if (!broadcastModalEl) return;
   broadcastModalEl.hidden = false;
-  if (bcStatusMsg) bcStatusMsg.textContent = '';
-  if (bcPromptInput) {
-    bcPromptInput.value = '';
-    setTimeout(() => bcPromptInput.focus(), 60);
-  }
-  renderBroadcastSessionList();
+  bcSent = null;
+  bcSig = '';
+  bcPicked = new Set(bcList().filter((s) => bcWhen(s).ok).map((s) => s.id));
+  bcPromptInput.value = '';
+  if (REMOTE) bcPromptInput.placeholder = T('고른 직원에게 똑같이 시킬 일', 'What should they all do?');
+  bcStatusMsg.textContent = '';
+  setTimeout(() => bcPromptInput.focus(), 60);
+  renderBroadcast();
 }
 
 function closeBroadcastModal() {
-  if (broadcastModalEl) broadcastModalEl.hidden = true;
+  if (!broadcastModalEl || broadcastModalEl.hidden) return;
+  broadcastModalEl.hidden = true;
+  if (quickFor?.btn === $('bcQuick')) closeQuick();
 }
 
-function renderBroadcastSessionList() {
-  if (!bcSessionListEl) return;
-  bcSessionListEl.replaceChildren();
+function renderBroadcast() {
+  if (!broadcastModalEl || broadcastModalEl.hidden) return;
+  const rows = bcList().map((s) => {
+    const when = bcWhen(s);
+    if (!when.ok) bcPicked.delete(s.id);
+    return { s, when, note: bcSent?.ids.includes(s.id) ? bcResult(s) : { cls: when.ok ? '' : 'bad', text: when.text } };
+  });
+  for (const id of bcPicked) if (!rows.some((x) => x.s.id === id)) bcPicked.delete(id);
+  const teams = [...new Set(rows.filter((x) => x.when.ok).map((x) => x.s.team))];
+  const n = bcPicked.size;
+  bcSendBtn.textContent = n ? T(`📢 ${n}명에게 보내기`, `📢 Send to ${n}`) : T('📢 보내기', '📢 Send');
+  bcSendBtn.disabled = !n || bcBusy;
 
-  const sessions = (data.sessions || []).filter((s) => s.act !== 'away');
-  if (sessions.length === 0) {
-    bcSessionListEl.append(elem('div', 'dim', T('현재 작업 중인 활성 세션이 없습니다.', 'No active sessions currently.')));
-    return;
-  }
+  const sig = JSON.stringify([LANG, rows.map((x) => [x.s.id, displayName(x.s), teamLabel(x.s.team), x.s.icon, x.when.ok, x.note, bcPicked.has(x.s.id)])]);
+  if (sig === bcSig) return;   // 그대로면 다시 그리지 않는다(누르는 중에 줄이 바뀌지 않게)
+  bcSig = sig;
 
-  for (const s of sessions) {
-    const item = elem('label', 'bc-session-item');
-    const chk = elem('input');
+  const focus = bcSessionListEl.contains(document.activeElement) ? document.activeElement.value : '';
+  const top = bcSessionListEl.scrollTop;
+  const pickAll = (list, on) => { for (const x of list) if (x.when.ok) bcPicked[on ? 'add' : 'delete'](x.s.id); renderBroadcast(); };
+  const chip = (text, list) => {
+    const can = list.filter((x) => x.when.ok), on = can.length > 0 && can.every((x) => bcPicked.has(x.s.id));
+    const b = elem('button', 'mini-chip' + (on ? ' on' : ''), text);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(on));
+    b.addEventListener('click', () => pickAll(list, !on));
+    return b;
+  };
+  $('bcTools').replaceChildren(chip(T('모두', 'All'), rows), ...(teams.length > 1 ? teams.map((t) => chip(teamLabel(t), rows.filter((x) => x.s.team === t))) : []));
+  bcSessionListEl.replaceChildren(...rows.map(({ s, when, note }) => {
+    const item = elem('label', 'bc-session-item' + (when.ok ? '' : ' off')), chk = elem('input');
     chk.type = 'checkbox';
     chk.value = s.id;
-    chk.checked = true;
-
-    const icon = elem('span', '', s.icon);
-    const nm = elem('span', 'bc-session-nm', displayName(s));
-    const st = elem('span', 'bc-session-st', s.text || actOf(s).label);
-
-    item.append(chk, icon, nm, st);
-    bcSessionListEl.append(item);
-  }
+    chk.checked = bcPicked.has(s.id);
+    chk.disabled = !when.ok;
+    chk.addEventListener('change', () => { bcPicked[chk.checked ? 'add' : 'delete'](s.id); renderBroadcast(); });
+    item.append(chk, elem('span', '', s.icon), elem('span', 'bc-session-nm', displayName(s)), elem('span', 'bc-session-team', teamLabel(s.team)), elem('span', 'bc-session-st ' + note.cls, note.text));
+    return item;
+  }));
+  if (!rows.length) bcSessionListEl.append(elem('div', 'dim', T('지금 출근한 직원이 없어요', 'No employees are in right now')));
+  bcSessionListEl.scrollTop = top;
+  if (focus) bcSessionListEl.querySelector(`input[value="${CSS.escape(focus)}"]`)?.focus();
 }
 
-function sendBroadcast() {
-  if (!bcPromptInput) return;
-  const text = bcPromptInput.value.trim();
-  if (!text) {
-    if (bcStatusMsg) bcStatusMsg.textContent = T('⚠️ 지시 내용을 입력해주세요.', '⚠️ Please enter an instruction.');
-    return;
-  }
+function bcSay(text, bad = false) {
+  bcStatusMsg.textContent = text;
+  bcStatusMsg.classList.toggle('bad', bad);
+}
 
-  const chks = bcSessionListEl ? Array.from(bcSessionListEl.querySelectorAll('input[type="checkbox"]:checked')) : [];
-  if (chks.length === 0) {
-    if (bcStatusMsg) bcStatusMsg.textContent = T('⚠️ 대상을 1개 이상 선택해주세요.', '⚠️ Select at least one session.');
-    return;
-  }
-
-  const count = chks.length;
-  if (!REMOTE && !DEMO) {
-    send({ cmd: 'broadcast-say', text });
-  } else {
-    for (const c of chks) {
-      const s = (data.sessions || []).find((x) => x.id === c.value);
-      if (s) {
-        s.text = text;
-        s.act = 'busy';
-      }
+async function sendBroadcast() {
+  if (!bcPromptInput || bcBusy) return;
+  const text = bcPromptInput.value.trim().slice(0, 1000);
+  if (!text) { bcSay(T('무엇을 시킬지 적어 주세요', 'Type an instruction first'), true); bcPromptInput.focus(); return; }
+  if (text.startsWith('/')) { bcSay(T('/로 시작하는 명령은 터미널에서만 쓸 수 있어요', 'Commands starting with / only work in the terminal'), true); return; }
+  const ids = bcList().filter((s) => bcPicked.has(s.id) && bcWhen(s).ok).map((s) => s.id);
+  if (!ids.length) { bcSay(T('보낼 직원을 골라 주세요', 'Pick at least one employee'), true); return; }
+  bcSent = { ids, prev: Object.fromEntries(ids.map((id) => [id, remoteOf(id)?.said?.t])), fail: {} };
+  bcSay('');
+  if (DEMO) {
+    remoteState = remoteState || { installed: true, away: false };
+    remoteState.s = remoteState.s || {};
+    for (const id of ids) {
+      const cur = remoteState.s[id] = remoteState.s[id] || {};
+      cur.said = { text, t: Date.now(), state: cur.listen ? 'delivered' : 'queued' };
     }
+  } else if (!REMOTE) {
+    send({ cmd: 'broadcast-say', sids: ids, text });
+  } else {
+    if (!remoteKey) { bcSent = null; return; }
+    bcBusy = true;
+    renderBroadcast();
+    for (const id of ids) if (!await postInbox({ k: 'say', sid: id, text })) bcSent.fail[id] = lastPostError;
+    bcBusy = false;
   }
+  const failed = Object.keys(bcSent.fail).length, sent = ids.length - failed;
+  if (sent) {
+    playSfx('quest');
+    markQuest('broadcast_lead');
+    if (!failed) bcPromptInput.value = '';   // 못 보낸 직원이 있으면 쓴 글을 남긴다
+  }
+  bcSay(failed ? T(`${failed}명에게 못 보냈어요. 다시 보내 주세요`, `Couldn't send to ${failed}. Try again`) : T(`${sent}명에게 보냈어요`, `Sent to ${sent}`), failed > 0);
+  if (failed) bcPicked = new Set(Object.keys(bcSent.fail));   // 다시 누르면 못 받은 직원에게만
+  renderBroadcast();
+}
 
-  playSfx('quest');
-  showToast(T(`📢 ${count}개 세션에 브로드캐스트 지시가 전송되었습니다!`, `📢 Broadcast sent to ${count} sessions!`), '📢');
-  markQuest('broadcast_lead');
-  closeBroadcastModal();
+/** PC 가 못 맡은 직원을 알려 준다(맡아 둔 지시가 꽉 참). */
+function onBroadcastResult(m) {
+  if (!bcSent) return;
+  for (const id of m.full || []) bcSent.fail[id] = T('밀린 지시가 5개라 더 못 맡아요', 'Already holding 5 instructions');
+  const failed = (m.full || []).length;
+  if (failed) bcSay(T(`${failed}명은 밀린 지시가 많아 못 맡았어요`, `${failed} already have too many waiting`), true);
+  renderBroadcast();
 }
 
 // 🌙 야간 당직 모달
@@ -10230,12 +10232,9 @@ function onAiPlatforms(platforms, snippet, silent = false) {
           addPlatformToList(p.id);
           const shortName = p.id === 'antigravity' ? 'Antigravity' : p.id === 'gemini' ? 'Gemini' : p.name.split(' ')[0];
           send({
-            cmd: 'test-clock-in',
+            cmd: 'seat-ai',
             ai: p.id,
-            session: shortName,
-            status: 'idle',
-            silent: false,
-            message: T(`${shortName} 직원이 출근했습니다 ✨`, `${shortName} employee clocked in ✨`)
+            name: shortName
           });
           if (!p.isConfigured) {
             send({ cmd: 'configure-platform-mcp', id: p.id, path: p.configPath || '' });
@@ -10289,12 +10288,10 @@ function onAiPlatforms(platforms, snippet, silent = false) {
     if (!isAlreadySeated) {
       const shortName = p.id === 'antigravity' ? 'Antigravity' : p.id === 'gemini' ? 'Gemini' : p.name.split(' ')[0];
       send({
-        cmd: 'test-clock-in',
+        cmd: 'seat-ai',
         ai: p.id,
-        session: shortName,
-        status: 'idle',
-        silent: true,
-        message: T(`${shortName} 직원이 대기 중입니다 ✨`, `${shortName} standing by ✨`)
+        name: shortName,
+        silent: true
       });
     }
   }
@@ -10498,15 +10495,13 @@ if (btnCopyMcpJson) {
 
 if (btnTestClockInGemini) {
   btnTestClockInGemini.addEventListener('click', () => {
-    send({ cmd: 'test-clock-in', ai: 'gemini', session: '이미지 디자인', message: '배경 그래픽 및 시안 생성 중 ✨' });
-    showToast(T('제미나이 테스트 출근 신호를 전송했습니다! ✨', 'Sent Gemini clock-in signal! ✨'), '✨', 3000);
+    send({ cmd: 'seat-ai', ai: 'gemini' });
   });
 }
 
 if (btnTestClockInGpt) {
   btnTestClockInGpt.addEventListener('click', () => {
-    send({ cmd: 'test-clock-in', ai: 'chatgpt', session: '데이터 분석', message: '파이썬 코드 분석 및 보고서 작성 중 🟢' });
-    showToast(T('ChatGPT 테스트 출근 신호를 전송했습니다! 🟢', 'Sent ChatGPT clock-in signal! 🟢'), '🟢', 3000);
+    send({ cmd: 'seat-ai', ai: 'chatgpt' });
   });
 }
 
@@ -10515,6 +10510,124 @@ if (btnTestClockInGpt) {
 const news = (ver, date, title, enTitle, items) =>
   ({ id: 'v' + ver, ver: 'v' + ver, date, title, enTitle, items: items.map((x) => x[0]), enItems: items.map((x) => x[1]) });
 const UPDATE_NEWS = [
+  news('1.9.90', '2026-12-25', '대시보드 창 정돈과 새 소개 페이지', 'Tidier Dashboard Windows, New Intro Page', [
+    ['대시보드 모드에서 상단 메뉴가 열린 창의 오른쪽 위를 덮던 것을 고쳤어요', 'Fixed: in dashboard mode the top menu covered the upper right of open windows'],
+    ['소개 페이지의 글과 그림을 지금 모습으로 바꿨어요', 'The intro page now shows the app as it is today'],
+  ]),
+  news('1.9.89', '2026-12-25', '오래 켜 두어도 가볍게', 'Stays Light All Day', [
+    ['사무실 창을 오래 띄워 둘수록 앱이 조금씩 무거워지던 것을 고쳤어요', 'Fixed: the app slowly got heavier the longer the office window stayed open'],
+    ['가만히 있을 때 화면을 그리는 데 드는 힘도 조금 줄었어요', 'Drawing the office while idle takes a little less effort too'],
+  ]),
+  news('1.9.88', '2026-12-25', '끝난 일을 놓치지 않고 알려요', 'No More Missed Finish Alerts', [
+    ['오래 걸린 일인데 중간에 질문이 있었거나 앱을 다시 켰으면 끝나도 알림이 오지 않던 것을 고쳤어요',
+     'Fixed: long tasks that had a question along the way, or an app restart, could finish without an alert'],
+    ['알림의 시간이 화면의 "○분 걸림"과 같아졌어요. 금방 끝난 일에 잘못 오던 알림도 없앴어요', 'The time in the alert now matches the screen, and quick tasks no longer trigger it by mistake'],
+  ]),
+  news('1.9.87', '2026-12-25', '지시 하나에 얼마나 걸렸는지', 'How Long Each Instruction Takes', [
+    ['직원 상세의 "마지막 지시" 옆에 일하는 중이면 "12분째", 마쳤으면 "12분 걸림"이 나와요',
+     'Next to Last prompt you now see "12m so far" while working, and "took 12m" when finished'],
+    ['결재함과 팀 현황판에서도 볼 수 있어요. 쉰 시간은 빼고 세요', 'Also in the inbox and on the team board. Time spent resting is not counted'],
+  ]),
+  news('1.9.86', '2026-12-25', '일하는 중에 보탠 말도 보여요', 'Messages Sent While Working Now Show', [
+    ['직원이 일하는 중에 Claude Code 창에서 끼워 넣은 말이 대화방과 "마지막 지시"에 나와요',
+     'What you type in Claude Code while an employee is working now appears in the chat room and under Last prompt'],
+    ['대화 찾기에서도 찾을 수 있고, 지시 횟수에도 들어가요', 'You can also find it in chat search, and it counts as an instruction'],
+  ]),
+  news('1.9.85', '2026-12-25', '자주 치는 말을 알아서 기억해요', 'It Remembers What You Often Type', [
+    ['한 달 동안 3번 이상 친 짧은 지시가 ⭐ 자주 쓰는 지시에 저절로 나와요. 누르면 칸에 들어가요',
+     'Short instructions you typed 3 or more times this month appear under ⭐ on their own. Click to fill one in'],
+    ['＋ 로 저장하면 한 번에 보낼 수 있고, ✕ 를 누르면 다시 나오지 않아요', 'Press ＋ to save it for one-click sending, or ✕ to never see it again'],
+  ]),
+  news('1.9.84', '2026-12-25', '직원이 물어본 것을 놓치지 않아요', 'Never Miss a Question', [
+    ['"고칠까요?"처럼 물어보며 답을 마친 직원은 결재함 위쪽에 따로 모이고, 그 자리에서 바로 답할 수 있어요',
+     'Staff who end an answer with a question are grouped near the top of the inbox, where you can answer right away'],
+    ['말풍선과 알림에도 물어본 말이 그대로 나와요', 'The question itself shows in the speech bubble and in alerts'],
+  ]),
+  news('1.9.83', '2026-12-25', '정말 끝났을 때만 알려 줘요', 'Told Only When Work Is Really Done', [
+    ['오래 걸리는 일을 뒤에서 돌려 놓고 답한 직원은 "마쳤어요" 대신 기다리는 중으로 나와요',
+     'Staff who answered but still have work running in the background now show as waiting, not finished'],
+    ['결재함과 알림은 뒤의 일까지 끝난 다음에 와요', 'The inbox and alerts wait until that work is finished, too'],
+  ]),
+  news('1.9.82', '2026-12-25', '안경 쓴 얼굴을 다시 그렸어요', 'Glasses, Redrawn', [
+    ['눈이 커다랗게 보이던 하얀 렌즈를 없애고 둥근 테로 바꿨어요', 'The white lenses that made eyes look huge are gone, replaced with round frames'],
+  ]),
+  news('1.9.81', '2026-12-25', '직원이 고친 파일을 보여 줘요', 'See What Each Employee Changed', [
+    ['직원 상세에 이번 지시에서 고친 파일과 더하고 뺀 줄 수가 나와요. 누르면 탐색기에서 그 파일을 짚어 줘요',
+     'Employee details list the files changed for this instruction with line counts. Click one to find it in Explorer'],
+    ['결재함에서도 무엇을 고쳤는지 한 줄로 보고 확인할 수 있어요', 'The inbox sums up the changed files in one line, too'],
+  ]),
+  news('1.9.80', '2026-12-25', '파견 직원의 시각이 정확해졌어요', 'Honest Times for External AI', [
+    ['Gemini, DeepSeek 같은 파견 직원은 소식이 온 뒤부터 시각이 나와요. 그 전에는 "아직 소식 없음"이라고 알려 줘요',
+     'External AI staff show a time only after real news arrives. Until then it says "No news yet"'],
+    ['자리에 앉힐 때 하지 않은 일이나 답이 적히지 않아요', 'Taking a seat no longer adds work or answers that never happened'],
+  ]),
+  news('1.9.79', '2026-12-25', '코인은 0개부터 모아요', 'Coins Start at Zero', [
+    ['새로 설치하면 코인 0개에서 시작해 일한 만큼 모아요. 이미 가진 코인은 그대로예요',
+     'New installs start with 0 coins and earn them by working. Coins you already have stay'],
+    ['설정을 초기화해도 모은 코인과 업적은 남아요', 'Resetting the settings keeps your coins and achievements'],
+  ]),
+  news('1.9.78', '2026-12-25', '직원이 세운 계획과 진행 단계가 보여요', "See Each Employee's Plan", [
+    ['Claude 데스크톱 앱의 대화는 스스로 세운 할 일 목록이 책상 위 막대, 팀 현황판, 직원 상세에 실제 단계로 나와요',
+     'For chats in the Claude desktop app, the to-do list Claude makes now shows on the desk bar, the team board and in details'],
+    ['브라우저 확인이나 PC 화면 조작처럼 연결 도구로 하는 일도 말풍선에 알기 쉬운 말로 나와요',
+     'Work done with connected tools, like checking in a browser, is now described in plain words'],
+  ]),
+  news('1.9.77', '2026-12-25', '여러 직원에게 한 번에 지시하기를 고쳤어요', 'Instructing Several Employees at Once', [
+    ['고르지 않은 직원에게도 가던 지시가 이제 고른 직원에게만 가요. 팀별로 고를 수도 있어요',
+     'Instructions now go only to the employees you picked, not to everyone. You can also pick by team'],
+    ['직원마다 언제 전달되는지, 보낸 뒤에는 실제로 전해졌는지 보여 줘요. 휴대폰에서도 보낼 수 있어요',
+     'Each row shows when it will be delivered and, after sending, whether it was. It works from your phone too'],
+    ['쉬는 직원들이 하지 않은 일을 했다고 말하던 회의 대사와 꾸며 낸 숫자를 뺐어요',
+     'Removed made-up meeting lines and numbers about work that never happened'],
+  ]),
+  news('1.9.76', '2026-12-25', '직원 얼굴과 동작을 자연스럽게 다듬었어요', 'Better-Looking Staff', [
+    ['안대처럼 보이던 안경을 렌즈가 보이는 안경으로 다시 그렸고, 앞머리가 눈에 붙어 보이지 않아요',
+     'Glasses that looked like an eye patch now have clear lenses, and bangs no longer run into the eyes'],
+    ['눈앞의 파란 땀을 없앴어요. 대화 길이가 거의 차면 머리에 얼음주머니를 얹어요',
+     'The blue drop in front of the eyes is gone. Staff whose chat is nearly full wear an ice bag instead'],
+    ['손을 들거나 기지개를 켤 때 팔이 얼굴을 가리지 않고, 돌아다닐 때도 긴소매 옷을 입어요',
+     'Raised arms no longer cover the face, and staff keep their long sleeves when they walk around'],
+  ]),
+  news('1.9.75', '2026-12-25', '상단 메뉴를 한 줄로 정돈했어요', 'A Tidier Top Bar', [
+    ['크기가 제각각이던 상자 세 개를 막대 하나로 합치고, 안의 단추를 모두 같은 크기로 맞췄어요',
+     'Three boxes of different sizes are now one bar, and every button inside is the same size'],
+  ]),
+  news('1.9.74', '2026-12-25', '벽의 화이트보드가 팀 현황판이 됐어요', 'The Wall Whiteboard Is Now a Team Board', [
+    ['내 차례·일하는 중·쉬는 중 세 칸으로, 누가 무슨 일을 하는지 한눈에 봐요. 맡긴 일과 지금 하는 일, 진행 단계가 함께 보여요',
+     'Three columns show whose turn it is, who is working and who is resting, with the job, the current step and progress'],
+    ['할 일 목록을 쓰는 대화만 나와서 비어 있기 쉬웠던 것을, 모든 직원이 나오게 바꿨어요',
+     'It used to show only chats with to-do lists and was often empty. Now every employee appears'],
+    ['벽의 작은 그림도 실제 인원수대로 칸이 채워져요. 더보기(⋯) 메뉴나 단축키 K 로도 열려요',
+     'The little board on the wall fills up with the real headcount. Open it from the ⋯ menu or press K'],
+  ]),
+  news('1.9.73', '2026-12-25', '출근과 오늘의 미션이 저절로 챙겨집니다', 'Attendance and Daily Quests Now Run Themselves', [
+    ['연속 출근을 실제로 일을 시킨 날로 세요. 창을 열어 보지 않아도 되고, 주말은 쉬어도 이어져요',
+     'Your streak counts the days you really gave work. No need to open a window, and weekends off do not break it'],
+    ['오늘의 미션은 터미널에서 시킨 일, 고양이 쓰다듬기와 밥 주기, 커피와 자판기도 세요. 코인은 단추를 누르지 않아도 들어와요',
+     'Daily quests count terminal instructions, petting and feeding the cat, coffee and vending. Coins arrive without a button'],
+    ['작업 완료 코인을 승인을 기다릴 때가 아니라 정말 일을 마쳤을 때 줘요',
+     'Task coins now come when the work is really finished, not while it waits for approval'],
+    ['업적에 적힌 보상을 쓰이지 않던 EXP 대신 실제로 받는 코인으로 바꿨어요',
+     'Achievements now show the coins you really get instead of EXP that did nothing'],
+  ]),
+  news('1.9.72', '2026-12-25', '직원 레벨과 업적이 사라지지 않습니다', 'Levels and Achievements Now Stay', [
+    ['최근 일주일만 보던 레벨을 지금까지 함께한 일 전체로 계산해요. 며칠 쉬어도 내려가지 않아요',
+     'Levels count all the work so far, not just the last week, so a few days off no longer lowers them'],
+    ['한 번 달성한 업적은 그 직원이 사무실을 떠나도 남아요',
+     'Achievements stay after the employee who earned them leaves the office'],
+    ['"야근 요정"은 밤에 창만 열어도 달성되던 것을, 실제로 밤에 일을 시켰을 때로 바꿨어요',
+     '"Night Owl" now needs real work at night, not just an open window'],
+    ['근무 일지가 시스템 알림까지 지시로 세던 것을 고쳤어요. 지시 횟수는 줄고 일한 시간은 늘 수 있어요',
+     'The work log no longer counts system notices as instructions. Instruction counts may drop and work time may rise'],
+  ]),
+  news('1.9.71', '2026-12-25', '근무 일지의 비용을 공식 가격으로 셉니다', 'Work Log Cost Uses Official Prices', [
+    ['Opus 5.6, Fable 5.2 등 지금 모델의 가격으로 답변마다 계산해요. 예전 숫자와 달라질 수 있어요',
+     'Each answer is priced with its own current model, such as Opus 5.6 or Fable 5.2. Numbers may differ from before'],
+    ['가격을 모르는 외부 AI 직원은 Claude 가격으로 셈하지 않고 —로 보여 줘요',
+     'External AI employees without a known price show — instead of a Claude price'],
+    ['안 보이던 일한 시간 막대를 되살리고, 이름이 길면 비용이 잘리던 것을 고쳤어요',
+     'The work time bars are visible again, and long names no longer cut off the cost'],
+  ]),
   news('1.9.70', '2026-12-25', '업데이트 뉴스가 다시 이어집니다', 'Update News Is Back', [
     ['1.9.31에서 멈춰 있던 뉴스를 채웠어요. 앞으로는 새 버전마다 소식이 함께 나와요',
      'News had stopped at 1.9.31. It is filled in now, and every new version comes with its news'],
@@ -11203,12 +11316,12 @@ function initConnectGuide() {
 }
 
 const whiteboardModalEl = $('whiteboardModal');
-let wbViewMode = store.get('wb_view_mode', 'kanban'); // 'kanban' | 'session'
-let wbFilterSessionId = '';
+let wbTeam = null;   // 고른 팀(null = 모두)
 
 function openWhiteboardModal() {
   if (!whiteboardModalEl) return;
   whiteboardModalEl.hidden = false;
+  wbSig = '';
   renderWhiteboardCards();
   markQuest('view_whiteboard');
 }
@@ -11324,7 +11437,7 @@ function renderCleanOffice() {
       const name = elem('span', 'ocv-emp-name', displayName(s));
       emp.append(dot, name);
 
-      const badge = elem('span', `ocv-badge ${statusClass}`, mark === 'review' ? REVIEW_LABEL : a.label);
+      const badge = elem('span', `ocv-badge ${statusClass}`, mark === 'review' ? reviewLabel(s) : a.label);
       top.append(emp, badge);
 
       const promptText = s.lastPrompt || s.text || T('대기 중', 'Standing by');
@@ -11343,7 +11456,7 @@ function renderCleanOffice() {
       }
       if (s.since || s.last) {
         const activeTime = s.last || s.since;
-        meta.append(elem('span', '', `🕒 ${fmtAgo(now() - activeTime)}`));
+        meta.append(elem('span', '', `🕒 ${s.noNews ? NO_NEWS : fmtAgo(now() - activeTime)}`));
       }
 
       const actions = elem('div', 'ocv-card-actions');
@@ -11393,14 +11506,15 @@ const inboxRows = new Map(), inboxHeads = new Map();
 
 function makeInboxRow(sid, kind) {
   const find = () => data.sessions.find((x) => x.id === sid);
-  const el = elem('div', `ib-row ${kind === 'review' ? 'review' : 'wait'}`);
-  const name = elem('b'), meta = elem('span', 'dim'), text = elem('p', 'ib-text'), asksEl = elem('div', 'ib-asks'), prog = elem('span'), note = elem('span', 'ib-note dim');
+  const done = kind === 'review' || kind === 'ask';   // ask: 물어보며 답을 마친 직원
+  const el = elem('div', `ib-row ${done ? 'review' : 'wait'}`);
+  const name = elem('b'), meta = elem('span', 'dim'), text = elem('p', 'ib-text'), files = elem('div', 'ib-files'), asksEl = elem('div', 'ib-asks'), prog = elem('span'), note = elem('span', 'ib-note dim');
   const head = elem('div', 'ib-head'), foot = elem('div', 'ib-foot'), say = elem('div', 'ib-say');
   head.append(name, meta);
 
   const input = elem('input', 'field');
   input.type = 'text'; input.maxLength = 1000; input.autocomplete = 'off';
-  input.placeholder = kind === 'fail' ? T('다시 시킬 일 (Enter 보내기)', 'What to do now (Enter to send)') : T('다음 지시 (Enter 보내기)', 'Next instruction (Enter to send)');
+  input.placeholder = kind === 'fail' ? T('다시 시킬 일 (Enter 보내기)', 'What to do now (Enter to send)') : kind === 'ask' ? T('답 쓰기 (Enter 보내기)', 'Your answer (Enter to send)') : T('다음 지시 (Enter 보내기)', 'Next instruction (Enter to send)');
   const quick = elem('button', 'mini', '⭐'), go = elem('button', 'mini go', T('보내기', 'Send'));
   quick.title = T('자주 쓰는 지시', 'Saved instructions');
   const tell = async (msg) => {
@@ -11420,28 +11534,32 @@ function makeInboxRow(sid, kind) {
   go.addEventListener('click', () => tell(input.value.trim()));
   quick.addEventListener('click', () => toggleQuick(quick, input, tell));
   say.append(input, quick, go);
-  say.hidden = true;
+  say.hidden = kind !== 'ask';   // 물어본 것은 바로 답을 쓸 수 있게 열어 둔다
 
   const button = (label, cls, run) => { const x = elem('button', 'mini' + cls, label); x.addEventListener('click', run); return x; };
-  const sayBtn = button(T('지시하기', 'Instruct'), '', () => { say.hidden = !say.hidden; closeQuick(); if (!say.hidden) input.focus(); });
+  const sayBtn = button(kind === 'ask' ? T('답하기', 'Answer') : T('지시하기', 'Instruct'), '', () => { say.hidden = !say.hidden; closeQuick(); if (!say.hidden) input.focus(); });
   const jump = button(T('⚡ 콘솔 점프', '⚡ Console Jump'), '', () => { const s = find(); if (s) jumpToConsole(sid, s); });
-  const open = button(kind === 'review' ? T('대화 보기', 'Open chat') : T('직원 보기', 'View'), ' go', () => { closeInbox(); selectSession(sid); if (kind === 'review') openChat(sid); });
+  const open = button(done ? T('대화 보기', 'Open chat') : T('직원 보기', 'View'), ' go', () => { closeInbox(); selectSession(sid); if (done) openChat(sid); });
   const handBtn = button(T('넘기기', 'Hand off'), '', () => openHandoff(sid));
   handBtn.title = HAND_TIP;
   foot.append(prog, note, elem('span', 'sp'));
-  if (kind === 'review') foot.append(button(T('확인', 'Done'), '', () => markSeen(find())));
+  if (done) foot.append(button(T('확인', 'Done'), '', () => markSeen(find())));
   else foot.append(jump);
   if (kind !== 'wait') foot.append(sayBtn, handBtn);
   foot.append(open);
-  el.append(head, text, asksEl, say, foot);
+  el.append(head, text, files, asksEl, say, foot);
 
   const askMap = new Map();
-  let progText = null;
+  let progText = null, filesText = '';
   return { el, update(s) {
-    const at = kind === 'review' ? s.done : s.since;
+    const at = done ? s.done : s.since;
     name.textContent = displayName(s);
-    meta.textContent = `${teamLabel(s.team)}${at ? ' · ' + fmtAgo(now() - at) : ''}`;
-    text.textContent = (kind === 'review' ? s.reply || s.prompt || s.text : s.text) || '';
+    meta.textContent = `${teamLabel(s.team)}${at ? ' · ' + fmtAgo(now() - at) : ''}${done && jobTime(s) ? ' · ' + jobTime(s) : ''}`;
+    text.textContent = (kind === 'ask' ? s.ask : done ? s.reply || s.prompt || s.text : s.text) || '';
+
+    const c = kind === 'wait' ? null : s.changes, ft = c ? JSON.stringify(c) : '';
+    files.hidden = !c;
+    if (ft !== filesText) { filesText = ft; files.replaceChildren(...(c ? [elem('span', '', `✏️ ${filesBrief(c)}`), lineCount(c.add, c.del)] : [])); }
 
     // 승인·질문 칸(상세 창과 같은 것)
     const asks = kind === 'wait' ? activeAsksOf(s) : [], keep = new Set(asks.map((a) => a.id));
@@ -11475,14 +11593,15 @@ function renderInbox() {
   const groups = [
     ['fail', T('⚠️ 오류로 멈췄어요', '⚠️ Stopped by an error'), data.sessions.filter((s) => s.act === 'failed').sort(byOld((s) => s.since))],
     ['wait', T('✋ 지금 답을 기다려요', '✋ Waiting for you'), data.sessions.filter((s) => isWaiting(s) && s.act !== 'failed').sort(byOld((s) => s.since))],
-    ['review', T('📋 마친 일 — 결재 대기', '📋 Finished — to review'), data.sessions.filter(needsReview).sort(byOld((s) => s.done))],
+    ['ask', T('❓ 물어봤어요 — 답해 주세요', '❓ Asked you — please answer'), data.sessions.filter((s) => s.ask && needsReview(s)).sort(byOld((s) => s.done))],
+    ['review', T('📋 마친 일 — 결재 대기', '📋 Finished — to review'), data.sessions.filter((s) => !s.ask && needsReview(s)).sort(byOld((s) => s.done))],
   ];
-  $('ibAll').hidden = groups[2][2].length === 0;
+  $('ibAll').hidden = groups[3][2].length === 0;
   const want = [], keys = new Set();
   for (const [kind, title, list] of groups) {
     if (!list.length) continue;
     let h = inboxHeads.get(kind);
-    if (!h) inboxHeads.set(kind, h = elem('h3', kind === 'review' ? 'review' : 'wait'));
+    if (!h) inboxHeads.set(kind, h = elem('h3', kind === 'review' || kind === 'ask' ? 'review' : 'wait'));
     if (h.dataset.n !== String(list.length)) { h.dataset.n = list.length; setPixelContent(h, `${title} ${list.length}`); }
     want.push(h);
     for (const s of list) {
@@ -11506,7 +11625,7 @@ function renderInbox() {
 }
 btnBox.addEventListener('click', () => (inboxModalEl.hidden ? openInbox() : closeInbox()));
 $('ibClose').addEventListener('click', closeInbox);
-$('ibAll').addEventListener('click', () => markSeen(...data.sessions));
+$('ibAll').addEventListener('click', () => markSeen(...data.sessions.filter((s) => !s.ask)));   // 물어본 것은 답하거나 하나씩 확인한다
 inboxModalEl.addEventListener('click', (e) => { if (e.target === inboxModalEl) closeInbox(); });
 
 // ⚡ 원클릭 터미널/콘솔 창 점프
@@ -11518,208 +11637,115 @@ function jumpToConsole(sid, s) {
   markQuest('console_jump');
 }
 
+/** 팀 현황판의 칸: 내가 답하거나 확인할 직원 / 일하는 직원 / 쉬거나 퇴근한 직원. */
+const boardCol = (s) => (markOf(s) ? 'mine' : actOf(s).busy ? 'work' : 'rest');
+const agoMin = (t) => (now() - t < 60e3 ? T('방금', 'just now') : fmtAgo(now() - t));   // 초마다 다시 그리지 않게 분까지만
+const BOARD_COLS = [
+  ['mine', T('✋ 내 차례', '✋ Your turn'), T('답하거나 확인할 것이 없어요', 'Nothing waiting for you')],
+  ['work', T('⏳ 일하는 중', '⏳ Working'), T('지금 일하는 직원이 없어요', 'Nobody is working right now')],
+  ['rest', T('☕ 쉬는 중', '☕ Resting'), T('쉬는 직원이 없어요', 'Nobody is resting')],
+];
+let wbSig = '';
+
+/** 카드에 보여 줄 것만 뽑는다(글자가 그대로면 다시 그리지 않는다). */
+function boardCard(s) {
+  const col = boardCol(s), mark = markOf(s), a = actOf(s), p = progressOf(s);
+  const todos = (s.todos || []).some((t) => t.status !== 'completed') ? s.todos : [];
+  const first = Math.max(0, todos.findIndex((t) => t.status !== 'completed') - 1);   // 방금 끝낸 것 하나부터
+  return {
+    id: s.id, col, name: displayName(s), team: teamLabel(s.team),
+    when: col === 'mine' ? agoMin(mark === 'review' ? s.done : s.since) : col === 'work' ? jobTime(s) : s.noNews ? NO_NEWS : (s.act === 'away' ? T('퇴근 · ', 'Gone home · ') : '') + agoMin(s.last),
+    job: s.prompt || '',
+    now: mark === 'review' && s.ask ? `❓ ${s.ask}` : mark === 'review' ? T('📋 일을 마쳤어요 — 확인해 주세요', '📋 Finished — please review')
+      : s.act === 'failed' ? `⚠️ ${s.text || a.label}` : mark ? `✋ ${s.text || a.label}` : col === 'work' ? `${s.icon} ${s.text || a.label}` : '',
+    prog: p && { done: p.done, total: p.total, text: p.text },
+    todos: todos.slice(first, first + 4).map((t) => [t.status, t.content]), more: Math.max(0, todos.length - first - 4),
+    interns: (s.interns || []).length, jump: !REMOTE && !isVirtualSession(s),
+  };
+}
+
 function renderWhiteboardCards() {
   if (!whiteboardModalEl || whiteboardModalEl.hidden) return;
+  const all = data.sessions || [], teams = [...new Set(all.map((s) => s.team))];
+  if (!teams.includes(wbTeam)) wbTeam = null;
+  const list = wbTeam === null ? all : all.filter((s) => s.team === wbTeam);
+  const since = (s) => (markOf(s) === 'review' ? s.done : s.since) || 0;
+  const cards = { mine: [], work: [], rest: [] };
+  for (const s of list) cards[boardCol(s)].push(s);
+  cards.mine.sort((a, b) => since(a) - since(b));   // 오래 기다린 직원부터
+  cards.rest.sort((a, b) => !!a.noNews - !!b.noNews || b.last - a.last);
+  for (const k in cards) cards[k] = cards[k].map(boardCard);
+
+  const sum = (key) => list.reduce((n, s) => n + (s.today?.[key] || 0), 0);
+  const summary = T(`직원 ${list.length}명 · 오늘 지시 ${sum('prompts')}번 · 일한 시간 ${fmtWork(sum('work'))}`,
+    `${list.length} employees · ${sum('prompts')} instructions today · ${fmtWork(sum('work'))} worked`);
+  const sig = JSON.stringify([wbTeam, teams.map(teamLabel), summary, cards]);
   const body = $('wbBody');
-  const sumEl = $('wbSummary');
-  const filterBar = $('wbFilterBar');
-  if (!body) return;
+  if (sig === wbSig && body.firstElementChild) return;
+  wbSig = sig;
+  $('wbSummary').textContent = summary;
 
-  // 탭 상태 동기화
-  $('wbTabKanban')?.classList.toggle('active', wbViewMode === 'kanban');
-  $('wbTabSession')?.classList.toggle('active', wbViewMode === 'session');
+  const bar = $('wbFilterBar');
+  bar.hidden = teams.length < 2;
+  bar.replaceChildren(...[null, ...teams].map((team) => {
+    const chip = elem('button', 'wb-chip' + (team === wbTeam ? ' active' : ''), team === null ? T('모든 팀', 'All teams') : teamLabel(team));
+    chip.addEventListener('click', () => { wbTeam = team; renderWhiteboardCards(); });
+    return chip;
+  }));
 
-  const sessionsWithTodos = (data.sessions || []).filter((s) => (s.todos || []).length > 0);
-
-  let totalTodos = 0;
-  let totalDone = 0;
-  let totalProg = 0;
-
-  for (const s of data.sessions || []) {
-    for (const t of s.todos || []) {
-      totalTodos++;
-      if (t.status === 'completed') totalDone++;
-      else if (t.status === 'in_progress') totalProg++;
-    }
+  const tops = [body, ...body.querySelectorAll('.wb-col-cards')].map((x) => x.scrollTop);
+  const grid = elem('div', 'wb-kanban');
+  for (const [key, title, none] of BOARD_COLS) {
+    const col = elem('div', `wb-col ${key}`), head = elem('div', 'wb-col-head'), box = elem('div', 'wb-col-cards');
+    head.append(elem('div', 'wb-col-title', title), elem('span', 'wb-col-count', String(cards[key].length)));
+    box.append(...(cards[key].length ? cards[key].map(makeBoardCard) : [elem('div', 'wb-col-empty', none)]));
+    col.append(head, box);
+    grid.append(col);
   }
-
-  const overallPct = totalTodos > 0 ? Math.round((totalDone / totalTodos) * 100) : 0;
-  if (sumEl) {
-    sumEl.textContent = totalTodos > 0
-      ? T(`전체 ${totalTodos}개 중 ${totalDone}개 완료 (${overallPct}%) · 진행 중 ${totalProg}개`,
-          `${totalDone}/${totalTodos} completed (${overallPct}%) · ${totalProg} in progress`)
-      : T('등록된 할 일이 없습니다', 'No to-dos recorded');
-  }
-
-  // 필터 칩 렌더링
-  if (filterBar) {
-    filterBar.replaceChildren();
-    if (sessionsWithTodos.length > 1) {
-      filterBar.hidden = false;
-      const allChip = elem('button', 'wb-chip' + (wbFilterSessionId === '' ? ' active' : ''), T('✨ 전체 세션', '✨ All Sessions'));
-      allChip.addEventListener('click', () => {
-        wbFilterSessionId = '';
-        renderWhiteboardCards();
-      });
-      filterBar.append(allChip);
-
-      for (const s of sessionsWithTodos) {
-        const count = (s.todos || []).length;
-        const chip = elem('button', 'wb-chip' + (wbFilterSessionId === s.id ? ' active' : ''), `${s.icon} ${displayName(s)} (${count})`);
-        chip.addEventListener('click', () => {
-          wbFilterSessionId = s.id;
-          renderWhiteboardCards();
-        });
-        filterBar.append(chip);
-      }
-    } else {
-      filterBar.hidden = true;
-    }
-  }
-
-  body.replaceChildren();
-
-  if (sessionsWithTodos.length === 0) {
-    const empty = elem('div', 'wb-empty');
-    empty.append(
-      elem('div', 'wb-empty-icon', '📋'),
-      elem('div', 'wb-empty-text', T('진행 중인 할 일이 등록된 세션이 없습니다.\nClaude Code에서 작업을 진행하면 세션별 체크리스트가 여기에 표시됩니다.',
-        'No sessions have to-dos yet.\nStart working in Claude Code and checklists will appear here.'))
-    );
-    body.append(empty);
-    return;
-  }
-
-  const filteredSessions = wbFilterSessionId
-    ? sessionsWithTodos.filter((s) => s.id === wbFilterSessionId)
-    : sessionsWithTodos;
-
-  if (wbViewMode === 'kanban') {
-    // 🗂️ 3열 칸반 보드 (To Do / In Progress / Done)
-    const kanbanGrid = elem('div', 'wb-kanban');
-
-    const pendingItems = [];
-    const progItems = [];
-    const doneItems = [];
-
-    for (const s of filteredSessions) {
-      for (const t of s.todos || []) {
-        const item = { ...t, session: s };
-        if (t.status === 'completed') doneItems.push(item);
-        else if (t.status === 'in_progress') progItems.push(item);
-        else pendingItems.push(item);
-      }
-    }
-
-    const columns = [
-      { key: 'todo', title: T('📌 할 일 (To Do)', '📌 To Do'), items: pendingItems, cls: 'col-todo' },
-      { key: 'prog', title: T('⏳ 진행 중 (In Progress)', '⏳ In Progress'), items: progItems, cls: 'col-prog' },
-      { key: 'done', title: T('✅ 완료 (Done)', '✅ Done'), items: doneItems, cls: 'col-done' },
-    ];
-
-    for (const col of columns) {
-      const colEl = elem('div', `wb-col ${col.cls}`);
-      const colHead = elem('div', 'wb-col-head');
-      const titleSpan = elem('div', 'wb-col-title', col.title);
-      const countBadge = elem('span', 'wb-col-count', String(col.items.length));
-      colHead.append(titleSpan, countBadge);
-      colEl.append(colHead);
-
-      const cardsContainer = elem('div', 'wb-col-cards');
-      if (col.items.length === 0) {
-        cardsContainer.append(elem('div', 'wb-col-empty', T('항목이 없습니다', 'No items')));
-      } else {
-        for (const item of col.items) {
-          const s = item.session;
-          const kcard = elem('div', `wb-kcard ${item.status || 'pending'}`);
-
-          const agentTag = elem('div', 'wb-kcard-agent', `${s.icon} ${displayName(s)}`);
-          agentTag.title = T('이 직원의 상세 창으로 이동', 'View employee details');
-          agentTag.addEventListener('click', () => {
-            closeWhiteboardModal();
-            selectSession(s.id);
-          });
-
-          const cardText = elem('div', 'wb-kcard-text', item.content);
-
-          const foot = elem('div', 'wb-kcard-foot');
-          if (!REMOTE) {
-            const jumpBtn = elem('button', 'wb-kcard-act jump-act', T('⚡ 콘솔', '⚡ Console'));
-            jumpBtn.title = T('이 직원의 실제 작업 창(VS Code · Claude 데스크톱 · 터미널)으로 점프', 'Jump to working window (VS Code · Claude Desktop · Terminal)');
-            jumpBtn.addEventListener('click', (e) => {
-              e.stopPropagation();
-              jumpToConsole(s.id, s);
-            });
-            foot.append(jumpBtn);
-          }
-          const goBtn = elem('button', 'wb-kcard-act', T('👉 상세', '👉 Details'));
-          goBtn.title = T('이 직원의 상세 창으로 이동', 'View employee details');
-          goBtn.addEventListener('click', () => {
-            closeWhiteboardModal();
-            selectSession(s.id);
-          });
-          foot.append(goBtn);
-
-          kcard.append(agentTag, cardText, foot);
-          cardsContainer.append(kcard);
-        }
-      }
-      colEl.append(cardsContainer);
-      kanbanGrid.append(colEl);
-    }
-    body.append(kanbanGrid);
-  } else {
-    // 📑 세션별 목록 뷰
-    for (const s of filteredSessions) {
-      const todos = s.todos || [];
-      const doneCount = todos.filter((t) => t.status === 'completed').length;
-      const pct = todos.length > 0 ? Math.round((doneCount / todos.length) * 100) : 0;
-
-      const card = elem('div', 'wb-card');
-      const head = elem('div', 'wb-card-head');
-      const title = elem('div', 'wb-card-title', `${s.icon} ${displayName(s)}`);
-      const act = elem('div', 'wb-card-act');
-      const stat = elem('span', 'wb-card-stat', `${doneCount}/${todos.length} (${pct}%)`);
-      if (!REMOTE) {
-        const jumpBtn = elem('button', 'wb-card-btn jump-btn', T('⚡ 콘솔 점프', '⚡ Console Jump'));
-        jumpBtn.title = T('이 직원의 실제 터미널 창으로 즉시 점프합니다', 'Jump to terminal window');
-        jumpBtn.addEventListener('click', () => {
-          jumpToConsole(s.id, s);
-        });
-        act.append(jumpBtn);
-      }
-      const btn = elem('button', 'wb-card-btn', T('👉 이동', '👉 Go'));
-      btn.title = T('이 직원의 상세 화면으로 이동합니다', 'Jump to this employee');
-      btn.addEventListener('click', () => {
-        closeWhiteboardModal();
-        selectSession(s.id);
-      });
-      act.append(stat, btn);
-      head.append(title, act);
-
-      const prog = elem('div', 'wb-prog');
-      const fill = elem('div', 'wb-prog-fill');
-      fill.style.width = `${pct}%`;
-      prog.append(fill);
-
-      const ul = elem('ul', 'wb-list');
-      for (const t of todos) {
-        const isDone = t.status === 'completed';
-        const isProg = t.status === 'in_progress';
-        const icon = isDone ? '✅' : isProg ? '⏳' : '⬜';
-        const cls = isDone ? 'completed' : isProg ? 'in_progress' : 'pending';
-        const li = elem('li', `wb-item ${cls}`);
-        const iconSpan = elem('span', 'wb-item-icon', icon);
-        const textSpan = elem('span', 'wb-item-text', t.content);
-        li.append(iconSpan, textSpan);
-        ul.append(li);
-      }
-
-      card.append(head, prog, ul);
-      body.append(card);
-    }
-  }
+  body.replaceChildren(grid);
+  [body, ...body.querySelectorAll('.wb-col-cards')].forEach((x, i) => { x.scrollTop = tops[i] || 0; });
 }
+
+function makeBoardCard(c) {
+  const el = elem('div', `wb-kcard ${c.col}`);
+  const go = (text, title, fn, cls = '') => {
+    const b = elem('button', `wb-kcard-act ${cls}`, text);
+    b.type = 'button';
+    b.title = title;
+    b.addEventListener('click', fn);
+    return b;
+  };
+  const head = elem('div', 'wb-kcard-head');
+  const name = elem('button', 'wb-kcard-agent', c.name);
+  name.type = 'button';
+  name.title = T('이 직원의 상세 창으로 이동', 'View employee details');
+  name.addEventListener('click', () => { closeWhiteboardModal(); selectSession(c.id); });
+  head.append(name, elem('span', 'wb-kcard-meta', [c.team, c.when].filter(Boolean).join(' · ')));
+  el.append(head);
+  if (c.job) { const job = elem('div', 'wb-kcard-text', c.job); job.title = c.job; el.append(job); }
+  if (c.now) el.append(elem('div', 'wb-kcard-now', c.now));
+  if (c.todos.length) {
+    const ul = elem('ul', 'wb-list');
+    for (const [status, text] of c.todos) {
+      const li = elem('li', `wb-item ${status}`);
+      li.append(elem('span', 'wb-item-icon', status === 'completed' ? '✅' : status === 'in_progress' ? '⏳' : '⬜'), elem('span', 'wb-item-text', text));
+      ul.append(li);
+    }
+    if (c.more) ul.append(elem('li', 'wb-item more', T(`그 밖에 ${c.more}개`, `${c.more} more`)));
+    el.append(ul);
+  }
+  const foot = elem('div', 'wb-kcard-foot'), info = elem('span', 'wb-kcard-info'), btns = elem('span', 'wb-kcard-btns');
+  if (c.prog) info.append(progressBar(c.prog));
+  if (c.interns) info.append(elem('span', '', T(`인턴 ${c.interns}명`, `${c.interns} intern${c.interns > 1 ? 's' : ''}`)));
+  if (c.jump) btns.append(go(T('⚡ 콘솔', '⚡ Console'), T('이 직원의 실제 작업 창(VS Code · Claude 데스크톱 · 터미널)으로 점프', 'Jump to working window (VS Code · Claude Desktop · Terminal)'), () => jumpToConsole(c.id, data.sessions.find((s) => s.id === c.id))));
+  btns.append(c.col === 'mine'
+    ? go(T('결재함', 'Inbox'), T('결재함에서 답하거나 확인하기', 'Answer or review in the inbox'), () => { closeWhiteboardModal(); openInbox(); }, 'main')
+    : go(T('대화', 'Chat'), T('이 직원과의 대화 보기', 'Open the chat'), () => { closeWhiteboardModal(); openChat(c.id); }));
+  foot.append(info, btns);
+  el.append(foot);
+  return el;
+}
+setInterval(renderWhiteboardCards, 20000);   // 모두 조용해도 "3분 전"은 흐른다
 
 // ───────────────────────────── 직원 직급 & 성장 시스템 ─────────────────────────────
 const RANKS = [
@@ -11735,17 +11761,17 @@ const RANKS = [
   { lv: 10, name: '수석 연구원', en: 'Chief Scientist',    exp: 5500 },
 ];
 
-function calcSessionExp(s) {
-  if (!s) return 0;
-  const tw = s.week || {};
-  const td = s.today || {};
-  const workMs = Math.max(tw.work || 0, td.work || 0);
-  const workMin = Math.floor(workMs / 60000);
-  const prompts = Math.max(tw.prompts || 0, td.prompts || 0);
+/** 직원이 지금까지 쌓은 일·지시·도구. PC 앱의 장부에서 온다 — 아직 장부에 없으면(방금 출근, 외부 AI, 옛 앱) 최근 일주일로. */
+function careerOf(s) {
+  if (s?.career) return s.career;
+  const tw = s?.week || {}, td = s?.today || {};
   const tools = (tw.tools && tw.tools.length ? tw.tools : td.tools) || [];
-  const toolCount = tools.reduce((acc, x) => acc + (x.c || 0), 0);
-  const internBonus = (s.interns || []).length * 50;
-  return Math.max(0, workMin * 5 + prompts * 20 + toolCount * 3 + internBonus);
+  return { work: Math.max(tw.work || 0, td.work || 0), prompts: Math.max(tw.prompts || 0, td.prompts || 0), night: 0, tools: tools.reduce((n, x) => n + (x.c || 0), 0) };
+}
+
+function calcSessionExp(s) {
+  const c = careerOf(s);
+  return Math.floor(c.work / 60000) * 5 + c.prompts * 20 + c.tools * 3;
 }
 
 function calcSessionRank(s) {
@@ -11781,18 +11807,9 @@ function calcSessionRank(s) {
 }
 
 function getSessionStats(s) {
-  if (!s) return { workMs: 0, prompts: 0, toolCount: 0, cacheRead: 0, saved: 0, nowHour: 12, exp: 0 };
-  const tw = s.week || {};
-  const td = s.today || {};
-  const workMs = Math.max(tw.work || 0, td.work || 0);
-  const prompts = Math.max(tw.prompts || 0, td.prompts || 0);
-  const tools = (tw.tools && tw.tools.length ? tw.tools : td.tools) || [];
-  const toolCount = tools.reduce((acc, x) => acc + (x.c || 0), 0);
-  const cacheRead = Math.max(tw.cacheRead || 0, td.cacheRead || 0);
-  const { saved } = calcTokenCost(td.work ? td : tw, s.model);
-  const nowHour = new Date().getHours();
-  const exp = calcSessionExp(s);
-  return { workMs, prompts, toolCount, cacheRead, saved, nowHour, exp };
+  const c = careerOf(s), tw = s?.week || {}, td = s?.today || {};
+  return { workMs: c.work, prompts: c.prompts, toolCount: c.tools, night: c.night, exp: calcSessionExp(s),
+    cacheRead: Math.max(tw.cacheRead || 0, td.cacheRead || 0), saved: Math.max(tw.saved || 0, td.saved || 0) };
 }
 
 // ───────────────────────────── 도전 과제 (퀘스트) 저장 및 알림 ─────────────────────────────
@@ -11804,18 +11821,40 @@ function getQuestStore() {
 function getQuest(id) {
   return !!getQuestStore()[id];
 }
+/** 달성을 저장한다. 위젯 창 등 다른 창이 그 사이 저장한 것을 지우지 않게 합쳐서 쓴다. */
+function keepQuests(ids) {
+  userQuests = { ...store.get('quests', {}), ...getQuestStore() };
+  for (const id of ids) userQuests[id] ||= Date.now();
+  store.set('quests', userQuests);
+}
+
+/**
+ * 조건으로만 판단하던 업적(승진·누적)을 달성한 순간 저장한다 — 그 직원이 사무실을 떠나도 사라지지 않게.
+ * 처음 한 번은 이미 달성돼 있던 것을 알림·코인 없이 옮겨 적는다.
+ */
+function settleAchievements() {
+  if (WIDGET_WINDOW || SETTINGS_WINDOW || !data.sessions.length || !(REMOTE || DEMO || data.sessions.some((s) => s.career))) return;
+  const got = ALL_ACHIEVEMENTS.filter((a) => !getQuest(a.id) && isAchieved(a, data.sessions)).map((a) => a.id);
+  if (store.get('achSettled', false)) got.forEach(markQuest);
+  else {
+    if (got.length) keepQuests(got);
+    store.set('achSettled', true);
+  }
+}
+setInterval(settleAchievements, 20000);
+
+const ACH_COINS = 50;   // 업적 하나를 달성하면 받는 코인
+
 function markQuest(id) {
   if (!id) return;
-  const qStore = getQuestStore();
-  if (qStore[id]) return;
-  qStore[id] = Date.now();
-  store.set('quests', qStore);
+  if (getQuest(id)) return;
+  keepQuests([id]);
 
   const ach = ALL_ACHIEVEMENTS.find((x) => x.id === id);
   if (ach) {
     showQuestToast(ach);
     playRetroSound('done');
-    addCoins(50, `도전 과제 달성: ${ach.name}`);
+    addCoins(ACH_COINS, T(`도전 과제 달성: ${ach.name}`, `Challenge: ${ach.en}`));
     if (achieveModalEl && !achieveModalEl.hidden) renderAchieveModal();
     if (selectedId) renderPanel();
   }
@@ -11824,7 +11863,7 @@ function markQuest(id) {
 let toastTimer = null;
 function showQuestToast(ach) {
   if (petMode === 'island') {
-    showIslandToast(`🏆 ${T(ach.name, ach.en)} 달성! (+${ach.exp || 100} EXP)`, ach.icon || '🏆', 4000);
+    showIslandToast(T(`🏆 ${ach.name} 달성! (+${ACH_COINS}🪙)`, `🏆 ${ach.en} completed! (+${ACH_COINS}🪙)`), ach.icon || '🏆', 4000);
     return;
   }
   const toast = $('questToast');
@@ -11835,7 +11874,7 @@ function showQuestToast(ach) {
   const icon = elem('div', 'quest-toast-icon', ach.icon);
   const body = elem('div', 'quest-toast-body');
   const tag = elem('div', 'quest-toast-tag', T('🏆 도전 과제 달성!', '🏆 Challenge Completed!'));
-  const title = elem('div', 'quest-toast-title', `${T(ach.name, ach.en)} (+${ach.exp || 100} EXP)`);
+  const title = elem('div', 'quest-toast-title', `${T(ach.name, ach.en)} (+${ACH_COINS}🪙)`);
   const desc = elem('div', 'quest-toast-desc', T(ach.desc, ach.enDesc));
   body.append(tag, title, desc);
 
@@ -11867,7 +11906,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Score 300+ points in the 8-bit Bug Squash arcade minigame.',
     guide: '오락기 가구 클릭 ➔ 30초 동안 날아다니는 버그 클릭',
     enGuide: 'Click arcade cabinet ➔ Squash bugs in 30s',
-    exp: 100,
     check: () => (store.get('arcadeHighScore', 0) >= 300) || !!getQuest('arcade_master'),
   },
   {
@@ -11880,7 +11918,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Visit the office during the winter snow season.',
     guide: '겨울 시즌(11~2월)에 오피스 접속',
     enGuide: 'Visit office during winter season (Nov-Feb)',
-    exp: 80,
     check: () => [10, 11, 0, 1].includes(new Date().getMonth()) || !!getQuest('winter_season'),
   },
   {
@@ -11893,7 +11930,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Feed Churu or Catnip treats to office cats from the shop.',
     guide: '상점 ➔ 츄르 또는 캣닢 구매 후 [급여하기] 클릭',
     enGuide: 'Shop ➔ Buy Churu or Catnip ➔ Click [Feed]',
-    exp: 80,
     check: () => !!getQuest('cat_treat_master'),
   },
   {
@@ -11906,7 +11942,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Apply a custom office interior theme (Cyberpunk, Wood Cafe, Hanok, Space).',
     guide: '상점 ➔ 테마 구매 ➔ [테마 적용] 클릭',
     enGuide: 'Shop ➔ Buy theme ➔ Click [Apply]',
-    exp: 100,
     check: () => (store.get('officeTheme', 'default') !== 'default') || !!getQuest('theme_stylist'),
   },
 
@@ -11921,7 +11956,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Set a custom company name for the wall sign and window title.',
     guide: '설정 ⚙️ ➔ [화면] 탭 ➔ 사무실 이름 입력',
     enGuide: 'Settings ⚙️ ➔ [Display] tab ➔ Office name',
-    exp: 100,
     action: () => setSettingsOpen(true, 'display'),
     check: () => !!(officeName && officeName !== DEFAULT_OFFICE && officeName.trim()) || !!getQuest('rename_company'),
   },
@@ -11935,7 +11969,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Give an employee a friendly nickname in the detail panel.',
     guide: '직원 클릭 ➔ [별명] 입력창에 입력',
     enGuide: 'Click employee ➔ Type in [Nickname] field',
-    exp: 80,
     action: () => { closeAchieveModal(); const s = visibleSessions()[0]; if (s) selectSession(s.id); },
     check: () => Object.values(notes || {}).some((n) => n && n.nick && n.nick.trim()) || !!getQuest('set_nickname'),
   },
@@ -11949,7 +11982,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Write a work note or reminder in the detail drawer.',
     guide: '직원 클릭 ➔ [메모] 입력창에 작성',
     enGuide: 'Click employee ➔ Type in [Memo] field',
-    exp: 80,
     action: () => { closeAchieveModal(); const s = visibleSessions()[0]; if (s) selectSession(s.id); },
     check: () => Object.values(notes || {}).some((n) => n && n.memo && n.memo.trim()) || !!getQuest('write_memo'),
   },
@@ -11963,7 +11995,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Place a mug, plant, or books on an employee\'s desk.',
     guide: '직원 클릭 ➔ 서랍 하단 [☕ 머그컵 / 🪴 화분 / 📚 책] 클릭',
     enGuide: 'Click employee ➔ Pick ☕/🪴/📚 at drawer bottom',
-    exp: 80,
     action: () => { closeAchieveModal(); const s = visibleSessions()[0]; if (s) selectSession(s.id); },
     check: () => Object.values(notes || {}).some((n) => n && ((typeof n.look === 'number' && n.look > 0) || (typeof n.deco === 'number' && n.deco >= 0))) || !!getQuest('decorate_desk'),
   },
@@ -11977,7 +12008,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Move employee seat forward or backward within the team.',
     guide: '직원 클릭 ➔ 팀 정보 옆 [◀ 자리 / 자리 ▶] 클릭',
     enGuide: 'Click employee ➔ Click [◀ Seat / Seat ▶]',
-    exp: 80,
     action: () => { closeAchieveModal(); const s = visibleSessions()[0]; if (s) selectSession(s.id); },
     check: () => !!(seatOrder && Object.keys(seatOrder).length > 0) || !!getQuest('move_seat'),
   },
@@ -11987,11 +12017,10 @@ const ALL_ACHIEVEMENTS = [
     icon: '📋',
     name: '화이트보드 마스터',
     en: 'Whiteboard Master',
-    desc: '사무실 벽면의 픽셀 화이트보드를 클릭해 전사 할 일(Todo) 칸반 보드를 열어보세요.',
-    enDesc: 'Click the wall whiteboard to open the team-wide Todo Kanban board.',
-    guide: '사무실 벽면의 화이트보드를 마우스로 직접 클릭',
-    enGuide: 'Click wall whiteboard on office canvas',
-    exp: 80,
+    desc: '사무실 벽의 화이트보드를 눌러 팀 현황판을 열어보세요.',
+    enDesc: 'Click the wall whiteboard to open the team board.',
+    guide: '벽의 화이트보드 클릭 또는 단축키 K',
+    enGuide: 'Click the wall whiteboard or press K',
     action: () => { closeAchieveModal(); openWhiteboardModal(); },
     check: () => !!getQuest('view_whiteboard'),
   },
@@ -12005,7 +12034,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Turn on Desktop MiniWidget to keep an employee on your desktop.',
     guide: '상단 바 [💻] 버튼 또는 단축키 M 누르기',
     enGuide: 'Top [💻] button or shortcut M',
-    exp: 100,
     action: () => { closeAchieveModal(); setPet(true); },
     check: () => petOn() || !!getQuest('try_pet'),
   },
@@ -12019,7 +12047,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Switch to the compact single-line list view.',
     guide: '더보기(⋯) 메뉴 ➔ [📋 목록형 작게 보기] 또는 단축키 W 누르기',
     enGuide: 'More (⋯) menu ➔ [📋 Compact List] or shortcut W',
-    exp: 80,
     action: () => { closeAchieveModal(); setWidget(true); },
     check: () => widgetOn() || !!getQuest('try_widget'),
   },
@@ -12033,7 +12060,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Open search to find employees, teams, or tasks quickly.',
     guide: '상단 바 [🔍] 버튼 또는 단축키 / 누르기',
     enGuide: 'Top [🔍] button or shortcut /',
-    exp: 80,
     action: () => { closeAchieveModal(); setSearchOpen(true); },
     check: () => !!getQuest('try_search'),
   },
@@ -12047,7 +12073,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Open the work log to inspect employee work times and token costs.',
     guide: '더보기(⋯) 메뉴 ➔ [📊 근무 일지] 또는 단축키 R 누르기',
     enGuide: 'More (⋯) menu ➔ [📊 Work Log] or shortcut R',
-    exp: 80,
     action: () => { closeAchieveModal(); btnToday.click(); },
     check: () => (selectedId === REPORT_ID) || !!getQuest('view_worklog'),
   },
@@ -12061,7 +12086,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Pin the Office window so it stays on top of other applications.',
     guide: '상단 바 [📌] 버튼 클릭',
     enGuide: 'Top [📌] button',
-    exp: 80,
     action: () => { setPinned(true); },
     check: () => pinned || !!getQuest('pin_window'),
   },
@@ -12075,7 +12099,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Enable phone connection or scan QR to inspect your office on mobile.',
     guide: '설정 ⚙️ ➔ [휴대폰] 탭 ➔ 연결 켜기 / QR 스캔',
     enGuide: 'Settings ⚙️ ➔ [Phone] tab ➔ Turn on / Scan QR',
-    exp: 150,
     action: () => setSettingsOpen(true, 'phone'),
     check: () => !!(cloud?.enabled || cloud?.state === 'on' || getQuest('mobile_register') || REMOTE),
   },
@@ -12091,7 +12114,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Connect a Claude Code session and deliver your first instruction.',
     guide: '지시 입력창에 명령 입력 후 [전송] 또는 터미널 연결',
     enGuide: 'Enter prompt and click [Send] or connect terminal',
-    exp: 100,
     action: () => { closeAchieveModal(); const s = visibleSessions()[0]; if (s) selectSession(s.id); },
     check: (s, stats) => stats.prompts >= 1 || !!(s && s.said && s.said.text) || !!(s && s.reply) || !!getQuest('first_connect'),
   },
@@ -12105,7 +12127,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Press emergency stop [🛑] to abort a running task safely.',
     guide: '직원이 일할 때 상세 서랍 또는 미니위젯의 [🛑] 버튼 클릭',
     enGuide: 'Click [🛑] button in drawer or MiniWidget while working',
-    exp: 100,
     action: null,
     check: () => !!getQuest('emergency_stop'),
   },
@@ -12119,7 +12140,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Collaborate with subagent interns or execute 8+ prompts.',
     guide: '지시 8회 이상 전송 또는 서브에이전트 협업 실행',
     enGuide: 'Send 8+ prompts or run subagent collaboration',
-    exp: 120,
     action: null,
     check: (s, stats) => (s && s.interns && s.interns.length > 0) || stats.prompts >= 8,
   },
@@ -12133,7 +12153,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Execute 8+ tool calls or 40+ min practical coding.',
     guide: '도구 8회 호출 또는 40분 이상 작업 진행',
     enGuide: '8+ tool calls or 40+ min work time',
-    exp: 150,
     action: null,
     check: (s, stats) => stats.toolCount >= 8 || stats.workMs >= 40 * 60000,
   },
@@ -12147,7 +12166,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Save $0.05+ via prompt cache or 30k+ cache read tokens.',
     guide: '긴 대화나 도구 실행 시 캐싱 재활용으로 비용 절감',
     enGuide: 'Save API costs by reusing prompt cache',
-    exp: 150,
     action: null,
     check: (s, stats) => stats.saved >= 0.05 || stats.cacheRead > 30000,
   },
@@ -12157,13 +12175,12 @@ const ALL_ACHIEVEMENTS = [
     icon: '🌙',
     name: '야근 요정',
     en: 'Night Owl',
-    desc: '21시 이후 늦은 밤까지 성실하게 작업하거나 누적 90분 이상 근무해보세요.',
-    enDesc: 'Work late past 21:00 or accumulate 90+ min work time.',
-    guide: '21:00 ~ 06:00 사이 작업 또는 90분 이상 근무',
-    enGuide: 'Work between 21:00 ~ 06:00 or 90+ min work',
-    exp: 150,
+    desc: '밤 10시가 넘어 일을 시키거나, 한 직원과 모두 90분 이상 일해보세요.',
+    enDesc: 'Give work after 10 PM, or reach 90 minutes in total with one employee.',
+    guide: '밤 10시 ~ 아침 6시에 지시 또는 누적 90분',
+    enGuide: 'Instruct between 10 PM and 6 AM, or 90+ min in total',
     action: null,
-    check: (s, stats) => stats.workMs >= 90 * 60000 || stats.nowHour >= 21 || stats.nowHour < 6,
+    check: (s, stats) => stats.workMs >= 90 * 60000 || stats.night > 0,
   },
 
   // 👑 3. 승진 & 명예의 전당 (3개)
@@ -12177,7 +12194,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Promote an employee to Lv.2 Junior Apprentice (100 EXP).',
     guide: '작업 시간, 지시 전송 등으로 100 EXP 획득',
     enGuide: 'Reach 100 EXP via work time and prompts',
-    exp: 100,
     action: null,
     check: (s, stats) => stats.exp >= 100,
   },
@@ -12191,7 +12207,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Promote an employee to Lv.5 Specialist (1,000 EXP).',
     guide: '누적 1,000 EXP 획득하여 과장 직급 달성',
     enGuide: 'Reach 1,000 EXP to achieve Specialist rank',
-    exp: 300,
     action: null,
     check: (s, stats) => stats.exp >= 1000,
   },
@@ -12205,7 +12220,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Reach the maximum rank of Lv.10 Chief Scientist (5,500 EXP).',
     guide: '누적 5,500 EXP를 달성해 오피스 최고 직급 등극',
     enGuide: 'Reach 5,500 EXP to reach Chief Scientist',
-    exp: 1000,
     action: null,
     check: (s, stats) => stats.exp >= 5500,
   },
@@ -12220,7 +12234,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Buy your first furniture or decor from the shop to decorate your office.',
     guide: '상단 🪙 코인 버튼(또는 단축키 S) ➔ 상점에서 가구 구매',
     enGuide: 'Click 🪙 top HUD or shortcut S ➔ Buy any item in the shop',
-    exp: 150,
     action: () => openShopModal(),
     check: () => getOwnedFurniture().filter(id => id !== 'turntable' && id !== 'theme_default').length > 0 || !!getQuest('first_furniture'),
   },
@@ -12234,7 +12247,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Collect 8 or more pieces of furniture and cat items.',
     guide: '상점(🪙 코인 버튼)에서 가구 8종 이상 구매',
     enGuide: 'Buy 8+ furniture items from the shop',
-    exp: 300,
     action: () => openShopModal(),
     check: () => getOwnedFurniture().length >= 8,
   },
@@ -12248,7 +12260,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Click the Coffee Bar to brew fresh coffee or enjoy coffee time while idle.',
     guide: '오피스에 설치된 ☕ 커피 머신을 직접 클릭',
     enGuide: 'Click the ☕ Coffee Bar installed in the office',
-    exp: 100,
     check: () => !!getQuest('coffee_break'),
   },
   {
@@ -12261,7 +12272,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Adopt office cat Nabi and pet her on the cat tower.',
     guide: '상점에서 캣타워 구매 ➔ 나비(🐱) 클릭',
     enGuide: 'Buy Cat Tower from shop ➔ Click Nabi (🐱)',
-    exp: 200,
     check: () => !!getQuest('office_cat'),
   },
   {
@@ -12274,7 +12284,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Complete a coding task with an AI agent after 10 PM under night shift lighting.',
     guide: '22:00 ~ 06:00 시간대에 세션 작업 완료',
     enGuide: 'Complete any task between 22:00 and 06:00',
-    exp: 250,
     check: () => !!getQuest('night_shift'),
   },
   {
@@ -12287,7 +12296,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Jump to an agent\'s terminal window via double-click, [⚡ Console Jump] button, or Alt+1~9.',
     guide: '직원 상세에서 [⚡ 콘솔 점프] 누르거나 책상 더블 클릭',
     enGuide: 'Click [⚡ Console Jump] in detail panel or double-click desk',
-    exp: 100,
     check: () => !!getQuest('console_jump'),
   },
   {
@@ -12300,7 +12308,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Turn on Walk mode in MiniWidget and watch your employee walk freely across the screen.',
     guide: '미니위젯 툴바에서 🐾 모드 메뉴 ➔ [산책 모드] 선택 또는 트레이 메뉴',
     enGuide: 'In MiniWidget toolbar click mode button ➔ select [Walk Mode] or via Tray',
-    exp: 150,
     check: () => !!getQuest('shimeji_walk'),
   },
   {
@@ -12309,11 +12316,10 @@ const ALL_ACHIEVEMENTS = [
     icon: '📢',
     name: '전사 총지휘관',
     en: 'Fleet Commander',
-    desc: '더보기(⋯) 메뉴의 📢 브로드캐스트나 단축키 B로 모든 활성 AI 에이전트에 일괄 지시를 전송해보세요.',
-    enDesc: 'Broadcast an instruction to all active AI sessions using the More (⋯) menu or shortcut B.',
-    guide: '더보기(⋯) 메뉴 ➔ [📢 전체 브로드캐스트] 또는 단축키 B 누르기',
-    enGuide: 'More (⋯) menu ➔ [📢 Broadcast] or shortcut B',
-    exp: 200,
+    desc: '더보기(⋯) 메뉴의 📢 여러 직원에게 지시(단축키 B)로 한 번에 일을 시켜 보세요.',
+    enDesc: 'Give several employees the same instruction from the More (⋯) menu or shortcut B.',
+    guide: '더보기(⋯) 메뉴 ➔ [📢 여러 직원에게 지시] 또는 단축키 B 누르기',
+    enGuide: 'More (⋯) menu ➔ [📢 Instruct several] or shortcut B',
     action: () => openBroadcastModal(),
     check: () => !!getQuest('broadcast_lead'),
   },
@@ -12327,7 +12333,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Observe 2 or more AI agents collaborating at the office conference table.',
     guide: '2개 이상의 활성 세션을 유지하여 회의 협업 연출 관측',
     enGuide: 'Keep 2+ active sessions and watch meeting table collaboration',
-    exp: 250,
     check: () => !!getQuest('meeting_master'),
   },
   {
@@ -12340,7 +12345,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Activate 🌙 Night Shift Mode and review the morning briefing report summary.',
     guide: '상단 🌙 버튼 클릭 ➔ 야간 당직 모드 활성화',
     enGuide: 'Click 🌙 top button ➔ Turn on Night Shift mode',
-    exp: 300,
     action: () => openNightShiftModal(),
     check: () => !!getQuest('night_shift_guard'),
   },
@@ -12354,7 +12358,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Prepare essential pet supplies: Litter Box and Food & Water Bowls.',
     guide: '상점 🪙 ➔ 모래 고양이 화장실 & 식기 세트 구매',
     enGuide: 'Shop 🪙 ➔ Buy Litter Box & Food Bowl set',
-    exp: 150,
     action: () => openShopModal(),
     check: () => isFurnitureOwned('cat_litter_box') && isFurnitureOwned('cat_food_bowl'),
   },
@@ -12368,7 +12371,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Adopt your first office cat from the shop.',
     guide: '상점 🪙 ➔ 화장실·식기 준비 후 고양이 분양받기',
     enGuide: 'Shop 🪙 ➔ Adopt a cat after preparing essentials',
-    exp: 250,
     action: () => openShopModal(),
     check: () => !!getAdoptedCatTypes().length,
   },
@@ -12382,7 +12384,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Pet roaming office cats 10+ times to make them purr.',
     guide: '오피스 캔버스 ➔ 돌아다니는 고양이 클릭하여 쓰다듬기',
     enGuide: 'Canvas ➔ Click roaming cat to pet',
-    exp: 200,
     check: () => (officeCatState.pettedTotal || 0) >= 10,
   },
   {
@@ -12395,7 +12396,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Scoop poop from the cat litter box to keep it clean and earn coins.',
     guide: '화장실에 💩 마크가 떴을 때 클릭하여 청소',
     enGuide: 'Click litter box when 💩 icon appears',
-    exp: 200,
     check: () => (officeCatState.poopCleanedTotal || 0) >= 3,
   },
   {
@@ -12408,7 +12408,6 @@ const ALL_ACHIEVEMENTS = [
     enDesc: 'Observe a cat jumping on an employee desk and stepping on the keyboard.',
     guide: '고양이가 직원 책상 위로 올라가 낮잠을 자거나 장난칠 때 관측',
     enGuide: 'Watch cat climbing on employee desk',
-    exp: 180,
     check: () => !!getQuest('desk_invader'),
   },
 ];
@@ -12424,9 +12423,9 @@ function calcSessionBadges(s) {
   const stats = getSessionStats(s);
   return ALL_ACHIEVEMENTS.map((ach) => {
     let unlocked = false;
-    if (getQuest(ach.id)) unlocked = true;
-    else if (ach.check.length === 0) unlocked = !!ach.check();
-    else unlocked = ach.check(s, stats);
+    // 승진·누적 업적은 이 직원의 실적으로만 — 저장된 달성(getQuest)은 사무실 전체 것이라 다른 직원에게까지 붙는다
+    if (ach.check.length > 0) unlocked = !!ach.check(s, stats);
+    else unlocked = getQuest(ach.id) || !!ach.check();
 
     return {
       id: ach.id,
@@ -12435,7 +12434,6 @@ function calcSessionBadges(s) {
       name: T(ach.name, ach.en),
       desc: T(ach.desc, ach.enDesc),
       guide: T(ach.guide, ach.enGuide),
-      exp: ach.exp,
       tip: unlocked
         ? `${T('✓ [달성 완료]', '✓ [Unlocked]')} ${T(ach.desc, ach.enDesc)}`
         : `${T('🔒 [도전 과제]', '🔒 [Challenge]')} ${T(ach.desc, ach.enDesc)} (💡 ${T(ach.guide, ach.enGuide)})`,
@@ -12449,16 +12447,6 @@ function initWhiteboardModal() {
   $('wbClose')?.addEventListener('click', closeWhiteboardModal);
   whiteboardModalEl.addEventListener('click', (e) => {
     if (e.target === whiteboardModalEl) closeWhiteboardModal();
-  });
-  $('wbTabKanban')?.addEventListener('click', () => {
-    wbViewMode = 'kanban';
-    store.set('wb_view_mode', 'kanban');
-    renderWhiteboardCards();
-  });
-  $('wbTabSession')?.addEventListener('click', () => {
-    wbViewMode = 'session';
-    store.set('wb_view_mode', 'session');
-    renderWhiteboardCards();
   });
 }
 
@@ -12683,7 +12671,7 @@ function endArcadeGame() {
   $('arcadeMsgTitle').textContent = T(`🎉 게임 종료! ${score}점 달성`, `🎉 Game Over! ${score} pts`);
   $('arcadeMsgDesc').textContent = rewardCoins > 0
     ? T(`축하합니다! 일일 랭킹 보너스로 +${rewardCoins}🪙 획득!`, `Congrats! Earned +${rewardCoins}🪙 daily bonus!`)
-    : T(`수고하셨습니다! 시스템 무결성이 정상 유지되었습니다.`, `Great work! System integrity preserved.`);
+    : T(`수고하셨습니다!`, `Great work!`);
   $('arcadeStartBtn').textContent = T('🔄 다시 도전하기', '🔄 Play Again');
 }
 
@@ -13244,74 +13232,65 @@ function renderShopModal() {
 
 
 // ── 📅 일일 업무 & 연속 출석 시스템 (v1.9.4) ──
-function getTodayDateStr() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
+const dayStr = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const getTodayDateStr = () => dayStr(new Date());
 
-function checkDailyStreak() {
-  const today = getTodayDateStr();
-  const streakData = store.get('userStreak', { lastDate: '', count: 0, highest: 0 });
-  if (streakData.lastDate === today) return streakData;
+const DAILY_QUESTS = [
+  { id: 'daily_prompt', icon: '💬', title: T('AI에게 일 1번 시키기 (터미널에서 시켜도 돼요)', 'Give 1 instruction (the terminal counts too)'), target: 1, reward: 20 },
+  { id: 'daily_cat', icon: '🐱', title: T('고양이와 2번 놀기 (쓰다듬기·밥·간식)', 'Spend time with the cat 2 times (pet, feed, treat)'), target: 2, reward: 20 },
+  { id: 'daily_furniture', icon: '🛋️', title: T('사무실 가구 1번 쓰기 (커피·자판기·오락기 등)', 'Use office furniture 1 time (coffee, vending, arcade…)'), target: 1, reward: 20 },
+];
+const DAILY_BONUS = 30;
+const streakCoins = (n) => 10 + Math.min(n, 5) * 5;
 
-  const yesterday = new Date(Date.now() - 86400000);
-  const yStr = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
-
-  if (streakData.lastDate === yStr) {
-    streakData.count = (streakData.count || 0) + 1;
-  } else {
-    streakData.count = 1;
-  }
-  streakData.highest = Math.max(streakData.highest || 0, streakData.count);
-  streakData.lastDate = today;
-
-  const bonusCoins = 10 + Math.min(streakData.count, 5) * 5;
-  addCoins(bonusCoins, T(`연속 ${streakData.count}일 출근 보너스`, `Daily Streak ${streakData.count}d Bonus`));
-  playRetroSound('coin');
-  showToast(T(`🔥 ${streakData.count}일 연속 출근! 출근 보너스 (+${bonusCoins}🪙)`, `🔥 Day ${streakData.count} Streak! Login Bonus (+${bonusCoins}🪙)`), '🔥');
-
-  store.set('userStreak', streakData);
-  return streakData;
-}
-
+/** 오늘 것(없으면 새로). 휴대폰은 PC 가 보낸 것. quests: [{ id, current, claimed }] */
 function getDailyQuests() {
   const today = getTodayDateStr();
-  let dData = store.get('dailyQuestsData', null);
-  if (!dData || dData.date !== today) {
-    dData = {
-      date: today,
-      bonusClaimed: false,
-      quests: [
-        { id: 'daily_prompt', icon: '💬', title: 'AI 지시 1회 전달하기', enTitle: 'Send 1 AI Instruction', target: 1, current: 0, reward: 20, done: false, claimed: false },
-        { id: 'daily_cat', icon: '🐱', title: '고양이와 2회 교감하기 (쓰다듬기·밥주기·간식)', enTitle: 'Pet / Feed Cat 2 times', target: 2, current: 0, reward: 20, done: false, claimed: false },
-        { id: 'daily_furniture', icon: '🛋️', title: '사무실 가구 1회 이용하기 (커피·자판기·오락기 등)', enTitle: 'Use Office Furniture 1 time', target: 1, current: 0, reward: 20, done: false, claimed: false }
-      ]
-    };
-    store.set('dailyQuestsData', dData);
-  }
-  return dData;
+  const saved = REMOTE ? remoteShare?.daily : store.get('dailyQuestsData', null);
+  if (saved?.date === today && Array.isArray(saved.quests)) return saved;
+  return { date: today, bonusClaimed: false, quests: DAILY_QUESTS.map((q) => ({ id: q.id, current: 0, claimed: false })) };
 }
 
-function recordDailyQuestProgress(type, count = 1) {
-  const dData = getDailyQuests();
-  let changed = false;
-  for (const q of dData.quests) {
-    if (q.id === type && !q.done) {
-      q.current = Math.min(q.target, q.current + count);
-      if (q.current >= q.target) {
-        q.done = true;
-        showToast(T(`📋 일일 미션 달성: "${T(q.title, q.enTitle)}" (업적 도감에서 보상 수령)`, `📋 Daily Quest Done: "${T(q.title, q.enTitle)}"`), '📋');
-        playRetroSound('done');
-      }
-      changed = true;
-    }
-  }
-  if (changed) {
-    store.set('dailyQuestsData', dData);
-    if (achieveModalEl && !achieveModalEl.hidden && achieveCurTab === 'daily') {
-      renderAchieveModal();
-    }
-  }
+function recordDailyQuestProgress(id) {
+  if (REMOTE) return;   // 휴대폰에서 시킨 일은 PC 기록에 남아 거기서 센다
+  const day = getDailyQuests(), q = day.quests.find((x) => x.id === id), def = DAILY_QUESTS.find((x) => x.id === id);
+  if (!q || q.current >= def.target) return;
+  q.current++;
+  store.set('dailyQuestsData', day);
+  payDailyQuests();
+  shareToApp();
+  if (achieveModalEl && !achieveModalEl.hidden && achieveCurTab === 'daily') renderAchieveModal();
+}
+
+/** 채운 미션의 코인을 바로 준다(받기 단추 없음). */
+function payDailyQuests() {
+  const day = getDailyQuests();
+  const got = DAILY_QUESTS.filter((d) => day.quests.some((q) => q.id === d.id && q.current >= d.target && !q.claimed));
+  const all = !day.bonusClaimed && DAILY_QUESTS.every((d) => day.quests.some((q) => q.id === d.id && q.current >= d.target));
+  if (!got.length && !all) return;
+  for (const q of day.quests) if (got.some((d) => d.id === q.id)) q.claimed = true;
+  if (all) day.bonusClaimed = true;
+  store.set('dailyQuestsData', day);
+  const coins = got.reduce((n, d) => n + d.reward, 0) + (all ? DAILY_BONUS : 0);
+  addCoins(coins, T('일일 미션', 'Daily quest'));
+  playRetroSound('done');
+  showToast(all ? T(`🎯 오늘의 미션을 모두 마쳤어요 (+${coins}🪙)`, `🎯 All of today's quests done (+${coins}🪙)`)
+    : T(`📋 오늘의 미션 달성: ${got[0].title} (+${coins}🪙)`, `📋 Quest done: ${got[0].title} (+${coins}🪙)`), all ? '🎯' : '📋');
+}
+
+/** 기록에서 오늘 일을 시킨 것이 보이면 출근과 미션을 저절로 챙긴다. */
+function settleDay(snap) {
+  const today = getTodayDateStr();
+  if (dayStr(new Date(snap.now || Date.now())) !== today) return;   // 자정에 어제 소식이 오늘 것으로 세이지 않게
+  if (snap.sessions.some((s) => s.today?.prompts > 0)) recordDailyQuestProgress('daily_prompt');
+  payDailyQuests();   // 예전 판에서 채우고 "받기"를 안 누른 것
+  const st = snap.streak;
+  if (st?.last !== today || store.get('userStreak', {}).lastDate === today) return;
+  store.set('userStreak', { lastDate: today });
+  const coins = streakCoins(st.count);
+  addCoins(coins, T('출근 보너스', 'Attendance bonus'));
+  playRetroSound('coin');
+  showToast(T(`🔥 ${st.count}일 연속 출근! (+${coins}🪙)`, `🔥 ${st.count}-day streak! (+${coins}🪙)`), '🔥');
 }
 
 function renderAchieveModal() {
@@ -13335,19 +13314,16 @@ function renderAchieveModal() {
 
   // 전체 업적 현황 통계
   let totalAchievedCount = 0;
-  let totalBonusExp = 0;
   for (const ach of ALL_ACHIEVEMENTS) {
     if (isAchieved(ach, sessions)) {
       totalAchievedCount++;
-      totalBonusExp += ach.exp || 100;
     }
   }
   const pct = Math.round((totalAchievedCount / ALL_ACHIEVEMENTS.length) * 100);
   if (sumEl) {
     sumEl.textContent = T(
-      // 숫자와 단위 사이는 줄바꿈 안 되는 공백( ) — 좁은 화면에서 "+1150 / EXP" 처럼 갈리지 않게
-      `도전 과제 ${ALL_ACHIEVEMENTS.length}개 중 ${totalAchievedCount}개 달성 (${pct}%) · 획득 보너스 +${totalBonusExp} EXP`,
-      `Challenges: ${totalAchievedCount}/${ALL_ACHIEVEMENTS.length} Completed (${pct}%) · +${totalBonusExp} Bonus EXP`
+      `도전 과제 ${ALL_ACHIEVEMENTS.length}개 중 ${totalAchievedCount}개 달성 (${pct}%)`,
+      `Challenges: ${totalAchievedCount}/${ALL_ACHIEVEMENTS.length} Completed (${pct}%)`
     );
   }
 
@@ -13358,11 +13334,12 @@ function renderAchieveModal() {
     // 상단 툴바: 카테고리 필터 + 완료한 업적 숨기기 토글
     const toolbar = elem('div', 'ac-toolbar');
     const catBar = elem('div', 'ac-cats');
+    const nOf = (cat) => ALL_ACHIEVEMENTS.filter((a) => a.cat === cat).length;
     const cats = [
       { id: 'all', name: T(`🌟 전체 (${ALL_ACHIEVEMENTS.length})`, `🌟 All (${ALL_ACHIEVEMENTS.length})`) },
-      { id: 'onboarding', name: T('🏢 오피스 기초 (12)', '🏢 Office Basics (12)') },
-      { id: 'development', name: T('⚡ 실전 개발 (6)', '⚡ Dev & Tools (6)') },
-      { id: 'mastery', name: T('👑 마스터리 & 오피스 (7)', '👑 Mastery & Office (7)') },
+      { id: 'onboarding', name: T(`🏢 오피스 기초 (${nOf('onboarding')})`, `🏢 Office Basics (${nOf('onboarding')})`) },
+      { id: 'development', name: T(`⚡ 실전 개발 (${nOf('development')})`, `⚡ Dev & Tools (${nOf('development')})`) },
+      { id: 'mastery', name: T(`👑 마스터리 & 오피스 (${nOf('mastery')})`, `👑 Mastery & Office (${nOf('mastery')})`) },
     ];
     cats.forEach((c) => {
       const cBtn = elem('button', `ac-cat-btn ${achieveCurCat === c.id ? 'active' : ''}`, c.name);
@@ -13427,7 +13404,7 @@ function renderAchieveModal() {
         titleWrap.append(name, catBadge);
 
         const metaWrap = elem('div', 'ac-card-meta-wrap');
-        const expBadge = elem('span', 'ac-card-exp', `+${ach.exp} EXP`);
+        const expBadge = elem('span', 'ac-card-exp', `+${ACH_COINS}🪙`);
         const status = elem(
           'span',
           'ac-card-status',
@@ -13483,85 +13460,45 @@ function renderAchieveModal() {
     secDaily.replaceChildren();
     const wrap = elem('div', 'ac-daily-wrap');
 
-    const streak = checkDailyStreak();
+    const st = data.streak, worked = st?.last === getTodayDateStr();
     const streakCard = elem('div', 'ac-streak-card');
     const sInfo = elem('div', 'ac-streak-info');
-    const flame = elem('div', 'ac-streak-flame', '🔥');
     const sTexts = elem('div', 'ac-streak-texts');
-    const sTitle = elem('div', 'ac-streak-title', T(`현재 ${streak.count}일 연속 출근 중!`, `${streak.count} Day Streak!`));
-    const sSub = elem('div', 'ac-streak-sub', T(`최고 연속 출근: ${streak.highest}일 · 매일 로그인 시 코인 지급`, `Highest streak: ${streak.highest}d · Daily login bonus awarded`));
-    sTexts.append(sTitle, sSub);
-    sInfo.append(flame, sTexts);
-    const sBadge = elem('div', 'ac-streak-bonus-badge', T('✅ 오늘 출석 완료', '✅ Attended Today'));
-    streakCard.append(sInfo, sBadge);
+    sTexts.append(
+      elem('div', 'ac-streak-title', !st ? T('출근 기록을 세는 중…', 'Counting your days…')
+        : st.count ? T(`${st.count}일 연속 출근 중`, `${st.count}-day streak`) : T('일을 시키면 출근이 시작돼요', 'Give an instruction to start a streak')),
+      elem('div', 'ac-streak-sub', T(`${st?.best ? `가장 길었던 연속 출근 ${st.best}일 · ` : ''}일을 시킨 날마다 저절로 출근 · 주말은 쉬어도 이어져요`,
+        `${st?.best ? `Longest ${st.best} days · ` : ''}Counted on every day you give work · Weekends off don't break it`)));
+    sInfo.append(elem('div', 'ac-streak-flame', '🔥'), sTexts);
+    streakCard.append(sInfo, elem('div', 'ac-streak-bonus-badge', worked ? T('✅ 오늘 출근', '✅ Here today') : T('오늘은 아직', 'Not yet today')));
     wrap.append(streakCard);
 
-    const dData = getDailyQuests();
-    const qList = elem('div', 'ac-quests-list');
-    let allDone = true;
-
-    for (const q of dData.quests) {
-      if (!q.done || !q.claimed) allDone = false;
-      const item = elem('div', `ac-quest-item ${q.done ? 'done' : ''}`);
-      const left = elem('div', 'ac-quest-left');
-      const icon = elem('div', 'ac-quest-icon', q.icon);
-      const details = elem('div', 'ac-quest-details');
-      const title = elem('div', 'ac-quest-title', T(q.title, q.enTitle));
-      const barWrap = elem('div', 'ac-quest-bar-wrap');
-      const barBg = elem('div', 'ac-quest-bar-bg');
-      const pct = Math.min(100, Math.round((q.current / q.target) * 100));
-      const barFill = elem('div', 'ac-quest-bar-fill');
-      barFill.style.width = `${pct}%`;
-      barBg.append(barFill);
-      const barTxt = elem('div', 'ac-quest-bar-txt', `${q.current}/${q.target}`);
-      barWrap.append(barBg, barTxt);
-      details.append(title, barWrap);
-      left.append(icon, details);
-
-      const btn = elem('button', `ac-quest-claim-btn ${q.claimed ? 'claimed' : ''}`);
-      if (q.claimed) {
-        btn.textContent = T('수령 완료', 'Claimed');
-        btn.disabled = true;
-      } else if (q.done) {
-        btn.textContent = T(`보상 받기 (+${q.reward}🪙)`, `Claim (+${q.reward}🪙)`);
-        btn.addEventListener('click', () => {
-          q.claimed = true;
-          addCoins(q.reward, T(`일일 미션 달성: ${q.title}`, `Daily Quest: ${q.enTitle}`));
-          playRetroSound('coin');
-          store.set('dailyQuestsData', dData);
-          renderAchieveModal();
-        });
-      } else {
-        btn.textContent = `+${q.reward}🪙`;
-        btn.disabled = true;
-      }
-      item.append(left, btn);
-      qList.append(item);
-    }
-    wrap.append(qList);
-
-    const allQuestsDone = dData.quests.every((x) => x.done);
-    const allBanner = elem('div', 'ac-all-done-banner');
-    const bTitle = elem('div', '', T('🎯 오늘의 모든 미션 올클리어 보너스 (+30🪙)', '🎯 Daily All-Clear Bonus (+30🪙)'));
-    const bBtn = elem('button', `ac-quest-claim-btn ${dData.bonusClaimed ? 'claimed' : ''}`);
-    if (dData.bonusClaimed) {
-      bBtn.textContent = T('수령 완료', 'Claimed');
-      bBtn.disabled = true;
-    } else if (allQuestsDone) {
-      bBtn.textContent = T('보너스 받기 (+30🪙)', 'Claim (+30🪙)');
-      bBtn.addEventListener('click', () => {
-        dData.bonusClaimed = true;
-        addCoins(30, T('일일 미션 올클리어 보너스', 'Daily All-Clear Bonus'));
-        playRetroSound('buy');
-        store.set('dailyQuestsData', dData);
-        renderAchieveModal();
-      });
+    const coin = (n, got) => elem('div', `ac-quest-coin ${got ? 'got' : ''}`, got ? T(`+${n}🪙 받음`, `+${n}🪙 received`) : `+${n}🪙`);
+    if (REMOTE && !(remoteShare && 'daily' in remoteShare)) {
+      wrap.append(elem('div', 'wb-empty', T('오늘의 미션은 PC 앱을 새 버전으로 바꾸면 보여요', 'Update the PC app to see today’s quests here')));
     } else {
-      bBtn.textContent = '+30🪙';
-      bBtn.disabled = true;
+      const day = getDailyQuests();
+      const qList = elem('div', 'ac-quests-list');
+      for (const d of DAILY_QUESTS) {
+        const q = day.quests.find((x) => x.id === d.id) || { current: 0 };
+        const item = elem('div', `ac-quest-item ${q.claimed ? 'done' : ''}`);
+        const left = elem('div', 'ac-quest-left');
+        const details = elem('div', 'ac-quest-details');
+        const barWrap = elem('div', 'ac-quest-bar-wrap');
+        const barBg = elem('div', 'ac-quest-bar-bg');
+        const barFill = elem('div', 'ac-quest-bar-fill');
+        barFill.style.width = `${Math.min(100, Math.round((q.current / d.target) * 100))}%`;
+        barBg.append(barFill);
+        barWrap.append(barBg, elem('div', 'ac-quest-bar-txt', `${q.current}/${d.target}`));
+        details.append(elem('div', 'ac-quest-title', d.title), barWrap);
+        left.append(elem('div', 'ac-quest-icon', d.icon), details);
+        item.append(left, coin(d.reward, q.claimed));
+        qList.append(item);
+      }
+      const allBanner = elem('div', 'ac-all-done-banner');
+      allBanner.append(elem('div', '', T('🎯 셋 다 마치면 보너스', '🎯 Bonus for all three')), coin(DAILY_BONUS, day.bonusClaimed));
+      wrap.append(qList, allBanner);
     }
-    allBanner.append(bTitle, bBtn);
-    wrap.append(allBanner);
 
     secDaily.append(wrap);
   }
@@ -13585,7 +13522,7 @@ function renderAchieveModal() {
 
       const item = elem('div', 'ac-lead-item');
 
-      const rankText = idx === 0 ? '🥇 1위' : idx === 1 ? '🥈 2위' : idx === 2 ? '🥉 3위' : `#${idx + 1}`;
+      const rankText = idx < 3 ? `${['🥇', '🥈', '🥉'][idx]} ${T(`${idx + 1}위`, `#${idx + 1}`)}` : `#${idx + 1}`;
       const rankEl = elem('div', 'ac-lead-rank', rankText);
 
       const info = elem('div', 'ac-lead-info');
@@ -13700,7 +13637,7 @@ function sendPetSay() {
     return;
   }
   send({ cmd: 'pet-say', sid: s.id, text: text.slice(0, 1000) });
-  recordDailyQuestProgress('daily_prompt', 1);
+  recordDailyQuestProgress('daily_prompt');
   playRetroSound('send');
   if (isVirtualSession(s)) {
     s.text = text.slice(0, 100);
@@ -13838,7 +13775,7 @@ function renderPet() {
   petEmptyEl.hidden = true;
   petStageEl.hidden = false;
   const a = actOf(s);
-  if (petStopBtn) petStopBtn.hidden = !((a.busy || a.wait) && s.act !== 'away' && s.act !== 'failed');
+  if (petStopBtn) petStopBtn.hidden = !((handsBusy(s) || a.wait) && s.act !== 'away' && s.act !== 'failed');
   petStageEl.classList.toggle('wait', !!a.wait);
   petStageEl.classList.toggle('nobg', noBg);
   petEl.classList.toggle('nobg', noBg);
@@ -13862,7 +13799,7 @@ function renderPet() {
   const nmSpan = elem('span', 'nm-txt', displayName(s));
   const teamSpan = elem('span', 'team-tag', teamLabel(s.team));
   petBarNm.replaceChildren(nmSpan, teamSpan);
-  const dur = s.since ? ' · ' + fmtDur(now() - s.since) : '';
+  const dur = s.since && !s.noNews ? ' · ' + fmtDur(now() - s.since) : '';
   petBarSt.textContent = `${a.label}${dur}`;
   petBarSt.style.color = a.tone;
 
@@ -13929,15 +13866,15 @@ function renderPet() {
         '🔕 Connect to Claude Code in ⚙️ Settings to send instructions or approve.');
     } else if (petNote && petNote.sid === s.id && Date.now() - petNote.at < 25000) {
       if (r.said && r.said.t > petNote.at) petNote = null;
-      petNoteEl.textContent = petNote ? petNote.text : saidText(r.said, a.busy || asks.length > 0, isVirtualAi);
+      petNoteEl.textContent = petNote ? petNote.text : saidText(r.said, handsBusy(s) || asks.length > 0, isVirtualAi);
     } else if (r.said) {
-      petNoteEl.textContent = saidText(r.said, a.busy || asks.length > 0, isVirtualAi);
+      petNoteEl.textContent = saidText(r.said, handsBusy(s) || asks.length > 0, isVirtualAi);
     } else {
       petNoteEl.textContent = isVirtualAi
         ? T('✨ 실시간 연동 중 — 지시를 보내면 AI가 확인해요', '✨ Connected — instructions will be received by AI')
         : (r.listen
           ? T('📡 대기 중 — 바로 이 대화에 지시를 던질 수 있어요', '📡 Ready — send an instruction to continue this conversation')
-          : a.busy
+          : handsBusy(s)
             ? T('💻 작업 중 — 보내면 지금 작업이 끝나는 대로 전달돼요', '💻 Working — delivered right after the current work ends')
             : T('⏳ 대기 연결 전 — 터미널에서 한 번 응답을 마치면 바로 연결돼요', '⏳ Not listening yet — finishes connecting after next reply in terminal'));
     }
@@ -14398,7 +14335,7 @@ setInterval(() => {
   else if (!selectedId || panelEl.hidden || drawerFolded) return;
   else {
     const s = data.sessions.find((x) => x.id === selectedId);
-    if (s) $('pLast').textContent = s.last ? `${fmtTime(s.last)} (${fmtAgo(now() - s.last)})` : '-';
+    if (s) $('pLast').textContent = lastLine(s);
   }
 }, 3000);   // "N분 전" 갱신 및 아이스브레이킹 밈 주기 확인
 
@@ -14532,21 +14469,15 @@ if (btnShop) btnShop.addEventListener('click', openShopModal);
 if (btnBroadcast) btnBroadcast.addEventListener('click', openBroadcastModal);
 if (bcCloseBtn) bcCloseBtn.addEventListener('click', closeBroadcastModal);
 if (bcSendBtn) bcSendBtn.addEventListener('click', sendBroadcast);
-const bcSelectAllBtn = $('bcSelectAll'), bcDeselectAllBtn = $('bcDeselectAll');
-if (bcSelectAllBtn) bcSelectAllBtn.addEventListener('click', () => {
-  if (bcSessionListEl) bcSessionListEl.querySelectorAll('input[type="checkbox"]').forEach(c => c.checked = true);
-});
-if (bcDeselectAllBtn) bcDeselectAllBtn.addEventListener('click', () => {
-  if (bcSessionListEl) bcSessionListEl.querySelectorAll('input[type="checkbox"]').forEach(c => c.checked = false);
-});
-document.querySelectorAll('.bc-preset-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    if (bcPromptInput) {
-      bcPromptInput.value = btn.dataset.prompt || '';
-      bcPromptInput.focus();
-    }
-  });
-});
+if (bcPromptInput) {
+  bcPromptInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendBroadcast(); } });
+  bcPromptInput.addEventListener('input', () => { if (bcSent && bcPromptInput.value) { bcSent = null; bcSay(''); renderBroadcast(); } });   // 새로 쓰기 시작하면 지난 결과는 치운다
+  $('bcQuick').addEventListener('click', () => toggleQuick($('bcQuick'), bcPromptInput, (text) => {   // 여러 명에게 가므로 바로 보내지 않고 칸에 넣는다
+    bcPromptInput.value = text;
+    bcPromptInput.dispatchEvent(new Event('input'));
+    bcPromptInput.focus();
+  }, '', true));
+}
 
 // 🌙 야간 당직 모달 이벤트 바인딩
 if (btnNightShift) btnNightShift.addEventListener('click', openNightShiftModal);
@@ -15213,8 +15144,8 @@ All current session employee genders and looks will be reset.`
           'Opens the folder with settings (app.json), nicknames & memos (share.json), phone key (cloud.json) and logs (*.log). ⚠️ Never share cloud.json with anyone.'),
         label: () => T('열기', 'Open'), run: () => send({ cmd: 'open-data-dir' }), enabled: appReady },
       { type: 'action', name: T('설정 초기화', 'Reset settings'), pcOnly: true,
-        desc: T('직원 표시·창·알림 설정을 기본값으로 되돌립니다. 직접 적은 별명·메모·사무실 이름·팀 설정과 화면 언어, 휴대폰·Claude Code 연결, 자동 실행은 유지됩니다.',
-          'Restores employee display, window and notification settings to defaults. Nicknames, memos, office and team names, language, phone connection, Claude Code connection and startup stay.'),
+        desc: T('직원 표시·창·알림 설정을 기본값으로 되돌립니다. 직접 적은 별명·메모·사무실 이름·팀 설정과 모은 코인·업적, 화면 언어, 휴대폰·Claude Code 연결, 자동 실행은 유지됩니다.',
+          'Restores employee display, window and notification settings to defaults. Nicknames, memos, office and team names, coins, achievements, language, phone connection, Claude Code connection and startup stay.'),
         label: () => T('초기화', 'Reset'), run: () => send({ cmd: 'reset-settings' }), enabled: appReady },
     ],
   },
@@ -15824,7 +15755,7 @@ const RENDER = {
         ln.icon.textContent = s.icon;
         ln.name.textContent = displayName(s);
         const orig = noteOf(s.id).nick ? `${s.name} · ` : '';   // 별명이 있으면 원래 세션 이름도 같이
-        ln.meta.textContent = `${orig}${s.team} · ${s.act === 'away' ? T('퇴근', 'Gone home') : fmtAgo(now() - s.last)}`;
+        ln.meta.textContent = `${orig}${s.team} · ${s.act === 'away' ? T('퇴근', 'Gone home') : s.noNews ? NO_NEWS : fmtAgo(now() - s.last)}`;
         ln.label.classList.toggle('away', s.act === 'away');
       });
 
@@ -15919,10 +15850,9 @@ const RENDER = {
           btnClockIn.addEventListener('click', () => {
             const shortName = p.name.split(' ')[0];
             send({
-              cmd: 'test-clock-in',
+              cmd: 'seat-ai',
               ai: p.id,
-              session: shortName,
-              message: T(`${shortName} 직원이 출근했습니다 ✨`, `${shortName} employee clocked in ✨`)
+              name: shortName
             });
             setTimeout(() => { if (typeof refreshSettings === 'function') refreshSettings(); }, 300);
           });
@@ -16047,19 +15977,17 @@ const RENDER = {
         }
 
         if (p.isConfigured) {
-          // 출근 테스트 버튼
-          const btnTest = elem('button', 'btn-plat-action btn-plat-test', T('🚀 출근 테스트', '🚀 Test Clock-In'));
-          btnTest.title = T('오피스 책상에 즉시 테스트 직원을 출근시킵니다.', 'Clocks in a test employee immediately.');
+          const btnTest = elem('button', 'btn-plat-action btn-plat-test', T('🪑 자리에 앉히기', '🪑 Take a seat'));
+          btnTest.title = T('사무실에 자리를 만들어요. 일을 시작하면 그때부터 하는 일이 보여요.', 'Adds a desk. Work shows up once this AI starts.');
           btnTest.addEventListener('click', () => {
             const shortName = p.name.split(' ')[0];
             send({
-              cmd: 'test-clock-in',
+              cmd: 'seat-ai',
               ai: p.id,
-              session: shortName,
-              message: T(`${shortName} 작업을 진행하고 있습니다 ✨`, `Working on ${shortName} ✨`)
+              name: shortName
             });
           });
-          right.append(btnTest);
+          if (!activeSess) right.append(btnTest);
 
           if (p.id === 'claude-desktop') {
             const btnGuide = elem('button', 'btn-plat-action btn-plat-ghost', T('📖 가이드', '📖 Guide'));
@@ -16491,8 +16419,9 @@ canvas.addEventListener('mousemove', (e) => {
     canvas.style.cursor = 'pointer';
     tooltipEl.replaceChildren();
     const add = (tag, text, cls) => { const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; tooltipEl.append(el); };
-    add('b', T('📋 전사 화이트보드 (Todo 칸반)', '📋 Team Whiteboard (Todo Kanban)'));
-    add('div', T('모든 세션의 진행 중인 할 일 목록을 한눈에 확인합니다.', 'View active to-dos across all sessions at a glance.'));
+    add('b', T('📋 팀 현황판', '📋 Team Board'));
+    const n = boardCounts();
+    add('div', T(`내 차례 ${n.mine} · 일하는 중 ${n.work} · 쉬는 중 ${n.rest}`, `Your turn ${n.mine} · Working ${n.work} · Resting ${n.rest}`));
     add('div', T('클릭하여 열기', 'Click to open'), 'dim');
     tooltipEl.hidden = false;
     const r = tooltipEl.getBoundingClientRect();
@@ -16739,6 +16668,9 @@ document.addEventListener('keydown', (e) => {
   } else if (k === 'i') {
     e.preventDefault();
     btnBox.click();
+  } else if (k === 'k') {
+    e.preventDefault();
+    if (whiteboardModalEl.hidden) openWhiteboardModal(); else closeWhiteboardModal();
   } else if (k === 'f' && !REMOTE) {
     e.preventDefault();
     openFind();
@@ -16846,6 +16778,57 @@ memoEl.addEventListener('input', () => {
   if (memoEl.value.trim()) markQuest('write_memo');
 });
 
+// ── ✏️ 고친 파일: 이번 지시에서 직원과 인턴이 고친 것(s.changes). 숫자는 기록에 있는 줄만 센 것이라 모르면 안 적는다.
+const FILES_FIRST = 6;
+let filesSig = '', filesOpen = null;   // 펼쳐 둔 직원
+const baseName = (p) => p.split('\\').pop();
+/** 파일이 든 폴더 — 작업 폴더 안이면 그 아래만. */
+function fileDir(p, cwd) {
+  const dir = p.slice(0, Math.max(0, p.length - baseName(p).length - 1)), root = (cwd || '').replaceAll('/', '\\').replace(/\\+$/, '');
+  if (root && dir.toLowerCase() === root.toLowerCase()) return '';
+  return root && dir.toLowerCase().startsWith(root.toLowerCase() + '\\') ? dir.slice(root.length + 1) : dir;
+}
+function lineCount(add, del) {
+  const box = elem('span', 'pf-n');
+  if (add) box.append(elem('span', 'add', `+${add.toLocaleString()}`));
+  if (del) box.append(elem('span', 'del', `−${del.toLocaleString()}`));
+  return box;
+}
+/** 결재함 한 줄: "CartService.cs 외 2개". */
+const filesBrief = (c) => baseName(c.files[0].path) + (c.count > 1 ? T(` 외 ${c.count - 1}개`, ` and ${c.count - 1} more`) : '');
+
+function renderFiles(s) {
+  const box = $('pFiles'), c = s.changes;
+  const sig = c ? JSON.stringify([s.id, s.cwd, c, filesOpen === s.id]) : '';
+  if (sig === filesSig) return;   // 같으면 그대로(누르는 사이에 다시 만들지 않게)
+  filesSig = sig;
+  box.hidden = !c;
+  if (!c) return box.replaceChildren();
+  const head = elem('h3', 'pf-head');
+  head.append(elem('span', '', T(`고친 파일 ${c.count}개`, `Changed files: ${c.count}`)), lineCount(c.add, c.del));
+  head.title = T('이번 지시에서 고친 파일이에요. 숫자는 고칠 때마다 더하고 뺀 줄의 합이고, 명령을 실행해서 바뀐 파일은 나오지 않아요.',
+    'Files changed for this instruction. Numbers add up every edit. Files changed by running commands are not listed.');
+  const shown = filesOpen === s.id ? c.files : c.files.slice(0, FILES_FIRST);
+  const rows = shown.map((f) => {
+    const row = elem(REMOTE || DEMO ? 'div' : 'button', 'pf-row'), dir = fileDir(f.path, s.cwd);
+    const nm = elem('span', 'pf-nm', baseName(f.path));
+    if (f.new) nm.append(elem('span', 'pf-new', T('새 파일', 'new')));
+    row.append(nm, lineCount(f.add, f.del));
+    if (dir) row.append(elem('span', 'pf-dir', dir));
+    if (!REMOTE && !DEMO) {
+      row.title = T('탐색기에서 보기', 'Show in Explorer');
+      row.addEventListener('click', () => send({ cmd: 'show-file', id: s.id, path: f.path }));
+    }
+    return row;
+  });
+  if (shown.length < c.files.length) {
+    const more = elem('button', 'mini', T(`나머지 ${c.count - shown.length}개 보기`, `Show ${c.count - shown.length} more`));
+    more.addEventListener('click', () => { filesOpen = s.id; renderFiles(s); });
+    rows.push(more);
+  } else if (c.count > c.files.length) rows.push(elem('div', 'dim', T(`이 밖에 ${c.count - c.files.length}개가 더 있어요`, `${c.count - c.files.length} more not shown`)));
+  box.replaceChildren(head, ...rows);
+}
+
 function listItem(icon, text, time) {
   const li = document.createElement('li');
   if (time) { const t = document.createElement('span'); t.className = 't'; t.textContent = time; li.append(t); }
@@ -16871,21 +16854,8 @@ function fmtTok(n) {
 const tokIn = (t) => (t.in || 0) + (t.cacheRead || 0) + (t.cacheWrite || 0);   // 모델이 읽은 전체(캐시 포함)
 const fmtWork = (ms) => (ms >= 60000 ? fmtDur(ms) : ms > 0 ? T('1분 미만', 'under 1m') : T('0분', '0m'));
 
-/** 모델별 100만 토큰당 단가($)로 예상 API 비용과 캐시 절약액을 계산한다. */
-function calcTokenCost(t, model) {
-  if (!t) return { cost: 0, saved: 0 };
-  const m = String(model || '').toLowerCase();
-  let p = { in: 3, out: 15, cw: 3.75, cr: 0.30 };   // 기본: Sonnet 4 / 3.7
-  if (m.includes('haiku')) p = { in: 0.80, out: 4, cw: 1.00, cr: 0.08 };
-  else if (m.includes('opus-4-5') || m.includes('opus-4-6') || m.includes('opus-5')) p = { in: 5, out: 25, cw: 6.25, cr: 0.50 };
-  else if (m.includes('opus')) p = { in: 15, out: 75, cw: 18.75, cr: 1.50 };
-
-  const ti = t.in || 0, to = t.out || 0, cr = t.cacheRead || 0, cw = t.cacheWrite || 0;
-  const cost = (ti * p.in + to * p.out + cw * p.cw + cr * p.cr) / 1e6;
-  const fullInCost = ((ti + cr + cw) * p.in + to * p.out) / 1e6;
-  const saved = Math.max(0, fullInCost - cost);
-  return { cost, saved };
-}
+/** API 로 썼을 때의 값(달러). PC 앱이 답변마다 그 모델의 공식 가격으로 계산해 보낸다(ApiPrice.cs). 값을 모르는 모델뿐이면 '—'. */
+const fmtCost = (t) => (t?.cost == null ? '—' : fmtUsd(t.cost));
 
 function fmtUsd(v) {
   if (!v || v < 0.005) return '$0.00';
@@ -16995,14 +16965,14 @@ function todayLines(t, s) {
     lines.push(elem('div', 'dimline', T('오늘 기록이 없어요', 'Nothing recorded today')));
     return lines;
   }
-  const { cost, saved } = calcTokenCost(t, s?.model);
+  const saved = t.saved || 0;
   const tools = (t.tools || []).slice(0, 4).map((x) => `${x.n} ${x.c}`).join(' · ');
   lines.push(
     elem('div', '', T(`⏱️ 일한 시간 ${fmtWork(t.work)} · 💬 지시 ${t.prompts}번`, `⏱️ Worked ${fmtWork(t.work)} · 💬 ${t.prompts} prompts`)),
     elem('div', '', T(`🪙 토큰 입력 ${fmtTok(tokIn(t))} (캐시 읽기 ${fmtTok(t.cacheRead)}) · 출력 ${fmtTok(t.out)}`,
       `🪙 Tokens in ${fmtTok(tokIn(t))} (cache read ${fmtTok(t.cacheRead)}) · out ${fmtTok(t.out)}`)),
-    elem('div', '', T(`💵 API 환산 약 ${fmtUsd(cost)}` + (saved >= 0.01 ? ` (캐시로 ${fmtUsd(saved)} 절약)` : ''),
-      `💵 Est. API ${fmtUsd(cost)}` + (saved >= 0.01 ? ` (saved ${fmtUsd(saved)} via cache)` : '')))
+    elem('div', '', T(`💵 API 환산 약 ${fmtCost(t)}` + (saved >= 0.01 ? ` (캐시로 ${fmtUsd(saved)} 절약)` : ''),
+      `💵 Est. API ${fmtCost(t)}` + (saved >= 0.01 ? ` (saved ${fmtUsd(saved)} via cache)` : '')))
   );
   if (tools) lines.push(elem('div', 'dimline', `🔧 ${tools}`));
   return lines;
@@ -17027,8 +16997,8 @@ function renderReport() {
     tabs.append(b);
   }
 
-  const totalCost = sum((t, s) => calcTokenCost(t, s.model).cost);
-  const totalSaved = sum((t, s) => calcTokenCost(t, s.model).saved);
+  const totalCost = fmtCost({ cost: rows.some((s) => getStat(s).cost != null) ? sum((t) => t.cost || 0) : null });
+  const totalSaved = sum((t) => t.saved || 0);
 
   const copyBtn = elem('button', 'btn-copy-md', T('📋 일지 복사', '📋 Copy Markdown'));
   copyBtn.title = T('근무 일지를 마크다운 형식으로 클립보드에 복사합니다', 'Copy work log as Markdown to clipboard');
@@ -17038,13 +17008,12 @@ function renderReport() {
     md += `- **${T('일한 시간', 'Work time')}**: ${fmtWork(sum((t) => t.work))}\n`;
     md += `- **${T('지시', 'Prompts')}**: ${sum((t) => t.prompts)}` + T('번\n', '\n');
     md += `- **${T('토큰 (입력+출력)', 'Tokens (in+out)')}**: ${fmtTok(sum((t) => tokIn(t) + t.out))} (${T('입력', 'in')} ${fmtTok(sum((t) => tokIn(t)))}, ${T('출력', 'out')} ${fmtTok(sum((t) => t.out))})\n`;
-    md += `- **${T('API 환산 비용', 'Est. API cost')}**: ${fmtUsd(totalCost)}` + (totalSaved >= 0.01 ? ` (${T('캐시 절약', 'saved')} ${fmtUsd(totalSaved)})\n` : '\n');
+    md += `- **${T('API 환산 비용', 'Est. API cost')}**: ${totalCost}` + (totalSaved >= 0.01 ? ` (${T('캐시 절약', 'saved')} ${fmtUsd(totalSaved)})\n` : '\n');
     md += `\n### 👥 ${T('직원별 근무 내역', 'Employee Details')}\n`;
     for (const s of rows) {
       const t = getStat(s);
-      const { cost } = calcTokenCost(t, s.model);
       const tools = (t.tools || []).map((x) => `${x.n} (${x.c})`).join(', ');
-      md += `- **${displayName(s)}** (${s.model || 'Claude'}): ${fmtWork(t.work)} · ${t.prompts}${T('번 지시', ' prompts')} · ${T('토큰', 'tokens')} ${fmtTok(tokIn(t))}/${fmtTok(t.out)} · ${fmtUsd(cost)}\n`;
+      md += `- **${displayName(s)}** (${s.model || 'Claude'}): ${fmtWork(t.work)} · ${t.prompts}${T('번 지시', ' prompts')} · ${T('토큰', 'tokens')} ${fmtTok(tokIn(t))}/${fmtTok(t.out)} · ${fmtCost(t)}\n`;
       if (tools) md += `  - ${T('주요 도구', 'Top tools')}: ${tools}\n`;
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -17069,7 +17038,7 @@ function renderReport() {
     [T('일한 시간', 'Work time'), fmtWork(sum((t) => t.work)), ''],
     [T('지시', 'Prompts'), T(`${sum((t) => t.prompts)}번`, `${sum((t) => t.prompts)}`), ''],
     [T('토큰(입력+출력)', 'Tokens (in+out)'), fmtTok(sum((t) => tokIn(t) + t.out)), ''],
-    [T('API 환산 비용', 'Est. API cost'), fmtUsd(totalCost), totalSaved >= 0.01 ? T(`캐시 절약 ${fmtUsd(totalSaved)}`, `Saved ${fmtUsd(totalSaved)}`) : ''],
+    [T('API 환산 비용', 'Est. API cost'), totalCost, totalSaved >= 0.01 ? T(`캐시 절약 ${fmtUsd(totalSaved)}`, `Saved ${fmtUsd(totalSaved)}`) : ''],
   ]) {
     const box = elem('div', '', label);
     box.append(elem('b', '', value));
@@ -17079,10 +17048,9 @@ function renderReport() {
 
   const list = rows.map((s) => {
     const t = getStat(s);
-    const { cost } = calcTokenCost(t, s.model);
-    const row = elem('div', 'rrow');
+    const row = elem('div', 'rrow rday');
     const h = elem('div', 'rh');
-    h.append(elem('span', '', `${s.icon} ${displayName(s)}`), elem('span', '', `${fmtWork(t.work)} · ${fmtUsd(cost)}`));
+    h.append(elem('span', '', `${s.icon} ${displayName(s)}`), elem('span', '', `${fmtWork(t.work)} · ${fmtCost(t)}`));
     const bar = elem('div', 'bar'), fill = elem('i');
     fill.style.width = `${Math.round((t.work / maxWork) * 100)}%`;
     bar.append(fill);
@@ -17110,8 +17078,8 @@ function renderReport() {
   acBanner.addEventListener('click', () => openAchieveModal());
 
   $('pReport').replaceChildren(...head, acBanner, tot, ...(list.length ? list : [elem('div', 'dim', emptyMsg)]),
-    elem('p', 'rnote', T('일한 시간: 지시를 받은 뒤 답을 마칠 때까지(승인 대기·명령 실행 포함, 30분 넘게 조용한 틈 제외). 비용은 모델별 API 표준 단가 환산 추정치입니다.',
-      'Work time: from receiving a prompt until the answer finishes (approval waits and running commands included, quiet gaps over 30 min excluded). Cost is an API rate estimate.')));
+    elem('p', 'rnote', T('일한 시간: 지시를 받은 뒤 답을 마칠 때까지(승인 대기·명령 실행 포함, 30분 넘게 조용한 틈 제외). 비용은 같은 일을 API로 했을 때의 어림값(2026년 12월 공식 가격)으로, 구독 요금과는 다릅니다. 가격을 모르는 직원(외부 AI 등)은 —로 두고 합계에서 뺍니다.',
+      'Work time: from receiving a prompt until the answer finishes (approval waits and running commands included, quiet gaps over 30 min excluded). Cost estimates the same work on the API (official prices, December 2026), not your subscription. Employees without a known price, such as external AI, show — and are left out.')));
 }
 
 function renderPanel() {
@@ -17200,7 +17168,7 @@ function renderPanel() {
     });
     if ($('pPet')) $('pPet').insertAdjacentElement('beforebegin', stopBtn);
   }
-  const isBusy = (a.busy || a.wait) && s.act !== 'away' && s.act !== 'failed';
+  const isBusy = (handsBusy(s) || a.wait) && s.act !== 'away' && s.act !== 'failed';
   if (stopBtn) stopBtn.hidden = !isBusy;
 
   if ($('pPet')) {
@@ -17219,8 +17187,9 @@ function renderPanel() {
   $('pEntry').textContent = entryName(s.entry);
   $('pModel').textContent = s.model || '-';
   $('pBranch').textContent = s.branch || '-';
-  $('pLast').textContent = s.last ? `${fmtTime(s.last)} (${fmtAgo(now() - s.last)})` : '-';
+  $('pLast').textContent = lastLine(s);
   $('pPrompt').textContent = s.prompt || T('(없음)', '(none)');
+  $('pJob').textContent = jobTime(s);
 
   let thinkEl = $('pThinking');
   if (!thinkEl) {
@@ -17257,7 +17226,7 @@ function renderPanel() {
     const doneCount = todos.filter((t) => t.status === 'completed').length;
     const head = elem('div', 'whiteboard-head');
     head.append(
-      elem('span', '', T('📋 화이트보드 할 일', '📋 Whiteboard To-dos')),
+      elem('span', '', T('📋 할 일 목록', '📋 To-dos')),
       elem('span', 'dim', `${doneCount}/${todos.length} ` + T('완료', 'done'))
     );
     const ul = elem('ul', 'todo-list');
@@ -17276,6 +17245,7 @@ function renderPanel() {
   const interns = s.interns || [];
   $('pInternsWrap').hidden = interns.length === 0;
   $('pInterns').replaceChildren(...interns.map((it) => listItem(it.icon, `${it.name}${it.desc ? ' · ' + it.desc : ''} — ${it.text}`)));
+  renderFiles(s);
   $('pLog').replaceChildren(...(s.recent || []).map((r) => listItem(r.icon, r.text, fmtTime(r.t))));
   $('pId').textContent = T(`세션 ID ${s.id}`, `Session ID ${s.id}`);
 }
@@ -17423,6 +17393,7 @@ function onRemote(st) {
   renderPanel();
   refreshSettings();
   renderInbox();
+  renderBroadcast();
   if (DEMO && petOn()) renderPet();
 }
 
@@ -17457,7 +17428,7 @@ function renderRemote(s) {
     ? T('✨ 실시간 AI 연동 세션 — 지시를 보내면 AI 에이전트에게 전달됩니다.', '✨ Connected AI session — instructions sent here are delivered to the AI agent.')
     : !REMOTE
     ? (asks.length ? T(`✋ 지금 확인·답변을 기다리는 요청이 ${asks.length}건 있어요.`, `✋ ${asks.length} request(s) waiting for your approval or answer.`)
-      : actOf(s).busy ? T('💻 일하는 중 — 보낸 지시는 지금 작업이 끝나는 대로 이어서 전달됩니다.',
+      : handsBusy(s) ? T('💻 일하는 중 — 보낸 지시는 지금 작업이 끝나는 대로 이어서 전달됩니다.',
         '💻 Working — an instruction will be delivered right after the current work ends.')
       : r.listen ? T('📡 대기 중 — 보내면 바로 이 대화에서 이어서 일합니다.', '📡 Ready — an instruction continues this conversation right away.')
       : T('⏳ 이 세션이 한 번 응답을 마치거나 새로 열리면 연결되어 지시가 전달됩니다.',
@@ -17465,7 +17436,7 @@ function renderRemote(s) {
     : !away ? (idle ? T('💤 PC를 안 쓰고 있어요 — 지금부터 여기서 지시·승인할 수 있어요.', '💤 Nobody is using the PC — you can instruct and approve here from now on.')
       : T('🖥️ PC를 쓰는 중이에요 — 자리를 뜨면 30초쯤 뒤부터 여기서 지시·승인할 수 있어요.',
         '🖥️ Someone is using the PC — about 30 s after you leave it, you can instruct and approve here.'))
-    : actOf(s).busy || asks.length ? T('💻 일하는 중 — 보낸 지시는 이 대화에 이어서(지금 일 중간이나 끝나는 대로) 전합니다.',
+    : handsBusy(s) || asks.length ? T('💻 일하는 중 — 보낸 지시는 이 대화에 이어서(지금 일 중간이나 끝나는 대로) 전합니다.',
       '💻 Working — an instruction joins this conversation (during the current work or right after it).')
     : r.listen ? T('📡 연결됨 — 보내면 바로 이 대화에서 이어서 일합니다.', '📡 Connected — an instruction continues this conversation right away.')
     : T('⏳ 아직 연결 전 — 이 세션이 한 번 더 답을 마치거나 새로 열면 연결돼요. 보낸 지시는 그때 전합니다.',
@@ -17494,7 +17465,7 @@ function renderRemote(s) {
     });
     $('rStatus').insertAdjacentElement('afterend', rStopBtn);
   }
-  const isWorking = !isVirtual && (actOf(s).busy || asks.length > 0) && s.act !== 'away';
+  const isWorking = !isVirtual && (handsBusy(s) || asks.length > 0) && s.act !== 'away';
   rStopBtn.hidden = !isWorking;
 
   // 승인·질문 요청: 칸은 요청마다 한 번만 만든다
@@ -17526,7 +17497,7 @@ function renderRemote(s) {
     }
   }
   $('rSaid').textContent = remoteNote && remoteNote.sid === s.id && Date.now() - remoteNote.at < 6000 ? remoteNote.text
-    : saidText(r?.said, actOf(s).busy || asks.length > 0, isVirtual);
+    : saidText(r?.said, handsBusy(s) || asks.length > 0, isVirtual);
   if (!rCancelBtn) {
     const rSaidEl = $('rSaid');
     rCancelBtn = elem('button', 'cancel-q', T('취소', 'Cancel'));
@@ -17554,6 +17525,8 @@ function renderRemote(s) {
   // Claude 의 마지막 답(Stop 훅이 알려 준 것 또는 대화 기록의 마지막 답변 요약 중 더 최신인 것)
   const useStopReply = r.reply && r.reply.text && (!s.reply || (r.reply.t || 0) >= (s.last || 0));
   const replyObj = useStopReply ? r.reply : (s.reply ? { text: s.reply, t: s.last } : r.reply);
+  $('rAsk').hidden = !s.ask;
+  if ($('rAsk').textContent !== (s.ask || '')) $('rAsk').textContent = s.ask || '';
   $('rReplyWrap').hidden = !replyObj;
   if (replyObj) {
     $('rReplyHead').textContent = T(`💬 마지막 답 · ${fmtTime(replyObj.t)}`, `💬 Last answer · ${fmtTime(replyObj.t)}`);
@@ -17707,7 +17680,7 @@ async function sayTo(sid, text, handoff = false) {
       if (!remoteState.s) remoteState.s = {};
       const cur = remoteState.s[sid] || { listen: true };
       const s = data.sessions.find((x) => x.id === sid);
-      const busy = s ? actOf(s).busy : false;
+      const busy = s ? handsBusy(s) : false;
       const isQueued = busy || !cur.listen;
       cur.said = { text: text.slice(0, 1000), t: Date.now(), state: isQueued ? 'queued' : 'delivered' };
       remoteState.s[sid] = cur;
@@ -17760,7 +17733,7 @@ async function sayTo(sid, text, handoff = false) {
       text: listening
         ? T('🚀 지시를 보냈어요…', '🚀 Instruction sent…')
         : (connected
-          ? (s && actOf(s).busy ? T('⏳ 지시 등록 완료 (작업 완료 후 자동 전달)', '⏳ Queued (delivered after current task)')
+          ? (s && handsBusy(s) ? T('⏳ 지시 등록 완료 (작업 완료 후 자동 전달)', '⏳ Queued (delivered after current task)')
             : T('⏳ 맡아 뒀어요 (그 창에서 한 번 답을 마치면 전달)', '⏳ Held (delivered after the next answer in its window)'))
           : T('🔕 Claude Code 연결 필요 (⚙️ 설정 확인)', '🔕 Connect Claude Code in Settings'))
     };
@@ -17816,9 +17789,9 @@ let quickFor = null;   // {btn, input, pick(글)} 목록을 연 곳
 
 function closeQuick() { quickMenuEl.hidden = true; quickFor = null; }
 
-function toggleQuick(btn, input, pick, sched = '') {
+function toggleQuick(btn, input, pick, sched = '', fill = false) {
   if (quickFor?.btn === btn) { closeQuick(); return; }
-  quickFor = { btn, input, pick, sched: !!sched, sid: sched };
+  quickFor = { btn, input, pick, sched: !!sched, sid: sched, fill };   // fill: 보내지 않고 칸에 넣기만
   quickMenuEl.hidden = false;
   renderQuick();
 }
@@ -17830,16 +17803,16 @@ function renderQuick() {
 function placeQuick() {
   // 버튼 위쪽에, 자리가 모자라면 아래쪽에
   const b = quickFor.btn.getBoundingClientRect(), w = quickMenuEl.offsetWidth, h = quickMenuEl.offsetHeight;
-  quickMenuEl.style.left = clamp(b.right - w, 8, Math.max(8, innerWidth - w - 8)) + 'px';
+  quickMenuEl.style.left = clamp(quickFor.fill ? b.left : b.right - w, 8, Math.max(8, innerWidth - w - 8)) + 'px';
   quickMenuEl.style.top = clamp(b.top - h - 6 >= 8 ? b.top - h - 6 : b.bottom + 6, 8, Math.max(8, innerHeight - h - 8)) + 'px';
 }
 
 function renderQuickList() {
-  const { input, pick } = quickFor, list = quickList();
+  const { input, pick, fill } = quickFor, list = quickList();
   const rows = list.map((text) => {
     const row = elem('div', 'qm-row');
     const go = elem('button', 'qm-go', text);
-    go.title = T('누르면 바로 보냅니다', 'Click to send right away');
+    go.title = fill ? T('누르면 칸에 넣습니다', 'Click to fill it in') : T('누르면 바로 보냅니다', 'Click to send right away');
     go.addEventListener('click', () => { closeQuick(); pick(text); });
     row.append(go);
     if (!REMOTE) {
@@ -17851,6 +17824,27 @@ function renderQuickList() {
     return row;
   });
   if (!rows.length) rows.push(elem('div', 'qm-hint', T('저장한 지시가 없어요', 'No saved instructions')));
+  const habits = habitList().map((text) => {
+    const row = elem('div', 'qm-row'), go = elem('button', 'qm-go', text);
+    go.title = T('누르면 칸에 넣습니다', 'Click to fill it in');
+    go.addEventListener('click', () => {   // 고른 적 없는 말이라 바로 보내지 않는다
+      closeQuick();
+      input.value = text.slice(0, input.maxLength > 0 ? input.maxLength : undefined);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    });
+    row.append(go);
+    if (!REMOTE) {
+      const keep = elem('button', 'qm-del qm-keep', '＋'), del = elem('button', 'qm-del', '✕');
+      keep.title = T('자주 쓰는 지시에 저장(누르면 바로 보내기)', 'Save it (then one click sends it)');
+      keep.hidden = list.length >= QUICK_MAX;
+      keep.addEventListener('click', (e) => { e.stopPropagation(); saveQuick([...quickList(), text]); renderQuick(); });
+      del.title = T('다시 보여 주지 않기', "Don't show this again");
+      del.addEventListener('click', (e) => { e.stopPropagation(); hideHabit(text); renderQuick(); });
+      row.append(keep, del);
+    }
+    return row;
+  });
   if (!REMOTE) {
     const cur = input.value.trim().slice(0, QUICK_LEN);
     if (list.length >= QUICK_MAX) rows.push(elem('div', 'qm-hint', T(`${QUICK_MAX}개까지 저장할 수 있어요`, `You can save up to ${QUICK_MAX}`)));
@@ -17860,7 +17854,8 @@ function renderQuickList() {
       rows.push(add);
     } else rows.push(elem('div', 'qm-hint', T('글을 쓴 뒤 ⭐를 누르면 저장할 수 있어요', 'Type something, then press ⭐ to save it')));
   }
-  quickMenuEl.replaceChildren(elem('div', 'qm-title', T('자주 쓰는 지시 — 누르면 바로 보내요', 'Saved instructions — click to send')), ...rows);
+  quickMenuEl.replaceChildren(elem('div', 'qm-title', fill ? T('자주 쓰는 지시 — 누르면 칸에 넣어요', 'Saved instructions — click to fill in') : T('자주 쓰는 지시 — 누르면 바로 보내요', 'Saved instructions — click to send')), ...rows,
+    ...(habits.length ? [elem('div', 'qm-title qm-sub', T('요즘 자주 친 말 — 누르면 칸에 넣어요', 'You often type — click to fill in')), ...habits] : []));
 }
 
 // ⏰ 예약 지시: 목록은 PC 앱(schedule.json)이 갖고 있고 때가 되면 앱이 보낸다. 화면(PC·휴대폰)은 넣고 빼기만 한다.
@@ -18410,6 +18405,7 @@ findInputEl.addEventListener('input', () => { clearTimeout(findTimer); findTimer
 findInputEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); runFind(); } });
 $('findClose').addEventListener('click', closeFind);
 findModalEl.addEventListener('click', (e) => { if (e.target === findModalEl) closeFind(); });
+$('btnBoard').addEventListener('click', openWhiteboardModal);
 $('btnFind').hidden = REMOTE;
 $('btnFind').addEventListener('click', () => openFind());
 
@@ -18558,11 +18554,22 @@ function startDemo() {
     ['sleeping', '💤', 'zzz'],
   ];
 
+  const JOBS = {
+    'demo-a1': T('장바구니에 같은 상품을 두 번 담으면 수량이 틀려. 고치고 테스트도 돌려줘', 'Adding the same item twice breaks the cart quantity. Fix it and run the tests'),
+    'demo-a2': T('화면마다 다른 버튼 색을 하나로 맞춰줘', 'Make the button colors the same on every screen'),
+    'demo-b1': T('결제 실패 시 재시도 로직을 점검하고, 실패한 요청은 로그에 남겨줘', 'Check the retry logic for failed payments and log the failed requests'),
+    'demo-b2': T('어젯밤 오류 로그에서 가장 잦은 원인 세 가지를 찾아줘', 'Find the three most common causes in last night’s error log'),
+    'demo-b3': T('버튼 강조 색을 정하고 디자인 문서에 적어줘', 'Pick the accent color and write it in the design doc'),
+    'demo-c1': T('휴대폰에서 두 손가락 확대가 매끄럽게 되도록 해줘', 'Make pinch zoom smooth on phones'),
+    'demo-c2': T('설치 안내를 새 화면에 맞게 고쳐줘', 'Update the install guide for the new screens'),
+  };
+
   function snapshot() {
     const t = Date.now();
     const step = Math.floor((t - base) / 4000);
     return {
-      now: t,
+      now: t, streak: { count: 4, best: 11, last: getTodayDateStr() },
+      habits: [T('다음 작업 진행해줘', 'Go on to the next task'), T('테스트 돌려줘', 'Run the tests'), T('커밋하고 푸시해줘', 'Commit and push')],
       hooks: { state: 'on', last: t - 30000 },
       sessions: people.map((p, i) => {
         const pin = { 'demo-c2': ['away', '🚪', T('퇴근', 'Gone home')], 'demo-a2': script[11], 'demo-b1': script[7], 'demo-b2': script[6], 'demo-c1': script[11] }[p.id];
@@ -18576,11 +18583,13 @@ function startDemo() {
           model: 'claude-opus-5-5',
           act, icon, text,
           since: (pin ? base : t - ((t - base) % 4000)) - i * 47000,
-          done: p.id === 'demo-a2' ? base - 47000 : undefined,
+          job: base - (i * 7 + 4) * 60000,
+          done: p.id === 'demo-a2' ? base - 47000 : p.id === 'demo-c1' ? base - 188000 : undefined,
+          ask: p.id === 'demo-c1' ? T('책상과 의자를 넓게 놓는 안과 좁게 놓는 안이 있어요. 어느 쪽으로 할까요?', 'I have a wide layout and a tight one for the desks. Which one should I use?') : undefined,
           stage: p.id === 'demo-a2' ? 3 : ['thinking', 'reading', 'searching', 'browsing', 'planning'].includes(act) ? 1 : 2,
           last: t - 1500,
           started: base - (people.length - i) * 600000,
-          prompt: T('결제 실패 시 재시도 로직을 점검하고, 실패한 요청은 로그에 남겨줘', 'Check the retry logic for failed payments and log the failed requests'),
+          prompt: JOBS[p.id],
           reply: T('장바구니 수량 계산과 결제 재시도 로직을 점검하고 단위 테스트 12개를 통과했습니다.', 'Checked the cart quantity and payment retry logic; all 12 unit tests pass.'),
           thinking: p.id === 'demo-a1' ? T('결제 실패 재시도 정책을 분석 중입니다. PaymentClient에서 네트워크 예외를 잡아서 재시도 큐에 넣고 지수 백오프(exponential backoff)를 적용할 예정입니다.',
             'Analyzing payment retry policy. Catching network exceptions in PaymentClient, placing them in retry queue, and applying exponential backoff.') : null,
@@ -18594,10 +18603,15 @@ function startDemo() {
             { content: T('CI/CD 파이프라인 시크릿 스캔 연동', 'Integrate secret scan into CI/CD'), status: 'pending' },
           ] : p.id === 'demo-c1' ? [
             { content: T('오피스 3D 가구 모델링 검토', 'Review 3D office furniture assets'), status: 'completed' },
-            { content: T('칸반 보드 3열 컬럼 UI 스타일링', 'Style 3-column Kanban UI'), status: 'in_progress' },
+            { content: T('팀 현황판 카드 그리기', 'Draw the team board cards'), status: 'in_progress' },
             { content: T('모바일 터치 제스처 최적화', 'Optimize mobile touch gestures'), status: 'pending' },
           ] : null,
           secret: p.id === 'demo-b1',
+          changes: p.id === 'demo-a2' || p.id === 'demo-a1' ? { count: 3, add: 57, del: 14, files: [
+            { path: 'C:\\Projects\\' + p.team.replace('/', '\\') + '\\src\\Cart\\CartService.cs', add: 12, del: 9 },
+            { path: 'C:\\Projects\\' + p.team.replace('/', '\\') + '\\src\\Payment\\PaymentClient.cs', add: 7, del: 5 },
+            { path: 'C:\\Projects\\' + p.team.replace('/', '\\') + '\\tests\\CartServiceTests.cs', add: 38, del: 0, new: true },
+          ] } : undefined,
           ctx: p.id === 'demo-c2' ? null : (p.id === 'demo-a1' ? 344000 : p.id === 'demo-b1' ? 376000 : 94000),
           recent: [
             { t: t - 4000, icon, text },
@@ -18612,17 +18626,17 @@ function startDemo() {
           ] : [],
           today: p.id === 'demo-c2' ? null : {   // 견본 근무 일지(직원마다 다르게)
             work: (95 - i * 13) * 60000, prompts: 14 - i, in: 41000 + i * 3000, out: 52000 - i * 6000,
-            cacheRead: 3200000 - i * 400000, cacheWrite: 180000 - i * 20000,
+            cacheRead: 3200000 - i * 400000, cacheWrite: 180000 - i * 20000, cost: 3.29 - i * 0.4, saved: 11.4 - i * 1.4,
             tools: [{ n: 'Bash', c: 34 - i * 3 }, { n: 'Read', c: 22 - i }, { n: 'Edit', c: 12 - i }, { n: 'Grep', c: 9 }],
           },
           yesterday: {
             work: (110 - i * 12) * 60000, prompts: 18 - i, in: 52000 + i * 2000, out: 64000 - i * 5000,
-            cacheRead: 3900000 - i * 350000, cacheWrite: 210000 - i * 18000,
+            cacheRead: 3900000 - i * 350000, cacheWrite: 210000 - i * 18000, cost: 3.95 - i * 0.4, saved: 14.0 - i * 1.3,
             tools: [{ n: 'Read', c: 28 - i * 2 }, { n: 'Edit', c: 19 - i }, { n: 'Bash', c: 15 }],
           },
           week: {
             work: (420 - i * 45) * 60000, prompts: 68 - i * 5, in: 210000 + i * 10000, out: 250000 - i * 20000,
-            cacheRead: 14500000 - i * 1200000, cacheWrite: 780000 - i * 60000,
+            cacheRead: 14500000 - i * 1200000, cacheWrite: 780000 - i * 60000, cost: 14.98 - i * 1.3, saved: 52.0 - i * 4.3,
             tools: [{ n: 'Bash', c: 120 - i * 10 }, { n: 'Read', c: 95 - i * 6 }, { n: 'Edit', c: 54 - i * 4 }, { n: 'Grep', c: 38 }],
           },
         };
@@ -18755,7 +18769,7 @@ if (REMOTE) {
       }
     }
     else if (m?.type === 'broadcast-result') {
-      // C# broadcast-say 완료 회신 (onSnapshot 폴스루 방지)
+      onBroadcastResult(m);
     }
     else if (m?.type === 'scanline-setting') {
       store.set('scanline_enabled', !!m.enabled);
@@ -18809,6 +18823,7 @@ if (REMOTE) {
   send({ cmd: 'window', hours: windowHours });   // 앱은 늘 12시간으로 시작하므로 저장해 둔 값을 알려 준다
 }
 
+initUpdateNews();
 requestAnimationFrame(frame);
 
 document.addEventListener('click', (e) => {

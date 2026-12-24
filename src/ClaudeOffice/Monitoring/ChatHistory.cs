@@ -69,7 +69,7 @@ internal static class ChatHistory
         long toolAt = 0;
         while (reader.ReadLine() is { } line)
         {
-            if (!line.Contains("\"message\"", StringComparison.Ordinal)) continue;   // 이름·상태 줄은 해석하지 않고 넘긴다
+            if (!line.Contains("\"message\"", StringComparison.Ordinal) && !line.Contains("\"queued_command\"", StringComparison.Ordinal)) continue;   // 이름·상태 줄은 해석하지 않고 넘긴다
             foreach (var it in ParseLine(line))
             {
                 if (it.Who == "work") { tools++; toolAt = it.T; continue; }
@@ -97,8 +97,9 @@ internal static class ChatHistory
             var r = doc.RootElement;
             if (r.ValueKind != JsonValueKind.Object || ToolCatalog.Bool(r, "isMeta") || ToolCatalog.Bool(r, "isSidechain")) return items;
             var type = ToolCatalog.Str(r, "type");
-            if (type is not ("user" or "assistant")) return items;
             long t = TranscriptParser.Time(r) is { } ts ? SnapshotBuilder.Ms(ts) : 0;
+            if (TranscriptParser.Between(r) is { } said) Add("user", said, t);
+            if (type is not ("user" or "assistant")) return items;
             if (ToolCatalog.Bool(r, "isCompactSummary"))
             {
                 items.Add(new ChatItem(t, "note", L.T("대화 압축 후 이어서 진행", "Continuing after compaction")));

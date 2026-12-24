@@ -19,7 +19,7 @@ internal static class ChatSearch
 {
     internal const int MaxHits = 20, MaxFiles = 60;
     private const int MaxLine = 64 * 1024 * 1024;
-    private static readonly byte[] Message = "\"message\""u8.ToArray(), ToolResult = "\"tool_use_id\""u8.ToArray(),
+    private static readonly byte[] Message = "\"message\""u8.ToArray(), Between = "\"queued_command\""u8.ToArray(), ToolResult = "\"tool_use_id\""u8.ToArray(),
         CustomTitle = "\"customTitle\""u8.ToArray(), AiTitle = "\"aiTitle\""u8.ToArray();
 
     public static List<ChatFound> Find(string root, string query, CancellationToken ct = default)
@@ -54,7 +54,7 @@ internal static class ChatSearch
         var hits = new Queue<ChatHit>();
         ReadLines(path, (line, pos) =>
         {
-            if (line.IndexOf(Message) < 0)
+            if (line.IndexOf(Message) < 0 && line.IndexOf(Between) < 0)
             {
                 if (line.IndexOf(CustomTitle) >= 0) custom = Title(line, "customTitle") ?? custom;
                 else if (line.IndexOf(AiTitle) >= 0) ai = Title(line, "aiTitle") ?? ai;

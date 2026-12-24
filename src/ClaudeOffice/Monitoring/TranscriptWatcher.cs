@@ -88,6 +88,10 @@ public sealed class TranscriptWatcher : IDisposable
     internal Remote.RemoteHub? Remote { get; set; }
     internal IEnumerable<TranscriptState> States => _states.Values;
 
+    /// <summary>직원별 누적과 연속 출근을 주는 장부.</summary>
+    internal YearLedger? Ledger { get; set; }
+    internal Habits? Habits { get; set; }
+
     /// <summary>훅을 넣거나 뺀 직후 설치 상태를 바로 다시 읽게 한다.</summary>
     public void RefreshHookStatus() => _hookCheckNow = true;
 
@@ -164,7 +168,7 @@ public sealed class TranscriptWatcher : IDisposable
                 ApplyHooks(now);   // 기록 파일을 읽은 뒤에 해야 승인 요청을 그 도구 호출과 짝지을 수 있다
                 ApplyMcpUpdates(now); // Claude 데스크톱 앱 MCP 도구로 들어온 상태 반영
 
-                var json = SnapshotBuilder.Build(_states.Values, now, Window, HookStatus());
+                var json = SnapshotBuilder.Build(_states.Values, now, Window, HookStatus(), Ledger, Habits?.Top);
                 var comma = json.IndexOf(',');
                 var body = comma >= 0 ? json[comma..] : json;   // 맨 앞 "now" 시각만 바뀐 것은 내용이 바뀐 게 아니다
                 if (!string.Equals(body, _lastBody, StringComparison.Ordinal))
@@ -229,6 +233,7 @@ public sealed class TranscriptWatcher : IDisposable
             if (target != null)
             {
                 target.LastPrompt = inst.Text;
+                target.NoNews = false;
                 target.BaseText = L.T("지시 수신: ", "Instruction: ") + inst.Text;
                 target.AiTitle = inst.Text;
                 target.BaseActivity = Activity.Working;
@@ -248,95 +253,102 @@ public sealed class TranscriptWatcher : IDisposable
                 while (target.Recent.Count > TranscriptState.RecentMax) target.Recent.RemoveAt(0);
             }
         }
-        while (_mcpQueue.TryDequeue(out var ev))
-        {
-            var proj = !string.IsNullOrWhiteSpace(ev.ProjectName) ? ev.ProjectName.Trim() : "Claude Desktop";
-            var sess = !string.IsNullOrWhiteSpace(ev.SessionName) ? ev.SessionName.Trim() : "프로젝트";
-            var provider = !string.IsNullOrWhiteSpace(ev.AiProvider) ? ev.AiProvider.Trim().ToLowerInvariant() : "claude-desktop";
-            var key = "virtual:mcp:" + provider + ":" + proj.ToLowerInvariant() + ":" + sess.ToLowerInvariant();
-            var id = "mcp_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..8].ToLowerInvariant();
+        while (_mcpQueue.TryDequeue(out var ev)) ApplyMcp(_states, ev);
+    }
 
-            if (!_states.TryGetValue(key, out var s))
+    /// <summary>외부 AI 의 소식 한 건을 파견 직원에게 반영한다(없으면 앉힌다).</summary>
+    internal static void ApplyMcp(Dictionary<string, TranscriptState> states, McpUpdateEvent ev)
+    {
+        var proj = !string.IsNullOrWhiteSpace(ev.ProjectName) ? ev.ProjectName.Trim() : "Claude Desktop";
+        var sess = !string.IsNullOrWhiteSpace(ev.SessionName) ? ev.SessionName.Trim() : "프로젝트";
+        var provider = !string.IsNullOrWhiteSpace(ev.AiProvider) ? ev.AiProvider.Trim().ToLowerInvariant() : "claude-desktop";
+        var key = "virtual:mcp:" + provider + ":" + proj.ToLowerInvariant() + ":" + sess.ToLowerInvariant();
+        var id = "mcp_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..8].ToLowerInvariant();
+
+        if (!states.TryGetValue(key, out var s))
+        {
+            // 같은 AI 플랫폼(provider)으로 이미 출근해 있는 가상 직원이 있으면 중복 생성하지 않고 해당 직원을 갱신한다
+            var existing = states.Values.FirstOrDefault(x => (x.IsVirtual || x.Id.StartsWith("mcp_", StringComparison.OrdinalIgnoreCase)) && string.Equals(x.Entrypoint, provider, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
             {
-                // 같은 AI 플랫폼(provider)으로 이미 출근해 있는 가상 직원이 있으면 중복 생성하지 않고 해당 직원을 갱신한다
-                var existing = _states.Values.FirstOrDefault(x => (x.IsVirtual || x.Id.StartsWith("mcp_", StringComparison.OrdinalIgnoreCase)) && string.Equals(x.Entrypoint, provider, StringComparison.OrdinalIgnoreCase));
-                if (existing != null)
-                {
-                    s = existing;
-                }
-                else
-                {
-                    s = new TranscriptState(key, id, null)
-                    {
-                        IsVirtual = true,
-                        StartedUtc = ev.Utc,
-                        Seen = true,
-                        Entrypoint = provider,
-                        Cwd = proj,
-                        CustomTitle = sess,
-                    };
-                    _states[key] = s;
-                }
+                if (ev.SeatOnly) return;   // 이미 앉아 있다
+                s = existing;
             }
             else
             {
-                s.Entrypoint = provider;
-            }
-
-            s.FileWriteUtc = ev.Utc;
-            s.LastEventUtc = ev.Utc;
-            s.CustomTitle = sess;
-            s.Cwd = proj;
-
-            var actStr = ev.Status?.Trim().ToLowerInvariant() ?? "working";
-            var (act, icon) = actStr switch
-            {
-                "thinking" => (Activity.Thinking, "🧠"),
-                "idle" => (Activity.Idle, provider switch
+                s = new TranscriptState(key, id, null)
                 {
-                    "gemini" or "antigravity" => "✨",
-                    "chatgpt" => "🟢",
-                    "cursor" => "⚡",
-                    "windsurf" => "🏄",
-                    "deepseek" => "🐬",
-                    _ => "☕"
-                }),
-                "done" or "completed" => (Activity.Idle, "✅"),
-                _ => (Activity.Working, provider switch
-                {
-                    "gemini" or "antigravity" => "✨",
-                    "chatgpt" => "🟢",
-                    "cursor" => "⚡",
-                    "windsurf" => "🏄",
-                    "deepseek" => "🐬",
-                    _ => "💻"
-                }),
-            };
+                    IsVirtual = true,
+                    StartedUtc = ev.Utc,
+                    Seen = true,
+                    Entrypoint = provider,
+                    Cwd = proj,
+                    CustomTitle = sess,
+                    NoNews = ev.SeatOnly,
+                };
+                states[key] = s;
+            }
+        }
+        else
+        {
+            if (ev.SeatOnly) return;
+            s.Entrypoint = provider;
+        }
+        if (!ev.SeatOnly) s.NoNews = false;
 
-            s.BaseActivity = act;
-            s.BaseIcon = icon;
-            var text = !string.IsNullOrWhiteSpace(ev.Message)
-                ? ev.Message.Trim()
-                : (act == Activity.Working ? L.T("작업 중", "Working") : L.T("대기 중", "Standing by"));
-            s.BaseText = text;
-            s.BaseSinceUtc = ev.Utc;
+        s.FileWriteUtc = ev.Utc;
+        s.LastEventUtc = ev.Utc;
+        s.CustomTitle = sess;
+        s.Cwd = proj;
 
-            if (!string.IsNullOrWhiteSpace(ev.Message))
+        var actStr = ev.Status?.Trim().ToLowerInvariant() ?? "working";
+        var (act, icon) = actStr switch
+        {
+            "thinking" => (Activity.Thinking, "🧠"),
+            "idle" => (Activity.Idle, provider switch
             {
-                s.AiTitle = ev.Message.Trim();
-                s.Recent.Add(new LogItem(ev.Utc, icon, ev.Message.Trim()));
-                while (s.Recent.Count > TranscriptState.RecentMax) s.Recent.RemoveAt(0);
-            }
-            if (!string.IsNullOrWhiteSpace(ev.Detail))
+                "gemini" or "antigravity" => "✨",
+                "chatgpt" => "🟢",
+                "cursor" => "⚡",
+                "windsurf" => "🏄",
+                "deepseek" => "🐬",
+                _ => "☕"
+            }),
+            "done" or "completed" => (Activity.Idle, "✅"),
+            _ => (Activity.Working, provider switch
             {
-                s.LastReply = ev.Detail.Trim();
-                s.Recent.Add(new LogItem(ev.Utc, "💬", ev.Detail.Trim()));
-                while (s.Recent.Count > TranscriptState.RecentMax) s.Recent.RemoveAt(0);
-            }
-            else if (!string.IsNullOrWhiteSpace(ev.Message))
-            {
-                s.LastReply = ev.Message.Trim();
-            }
+                "gemini" or "antigravity" => "✨",
+                "chatgpt" => "🟢",
+                "cursor" => "⚡",
+                "windsurf" => "🏄",
+                "deepseek" => "🐬",
+                _ => "💻"
+            }),
+        };
+
+        s.BaseActivity = act;
+        s.BaseIcon = icon;
+        var text = !string.IsNullOrWhiteSpace(ev.Message)
+            ? ev.Message.Trim()
+            : (act == Activity.Working ? L.T("작업 중", "Working") : L.T("대기 중", "Standing by"));
+        s.BaseText = text;
+        s.BaseSinceUtc = ev.Utc;
+
+        if (!string.IsNullOrWhiteSpace(ev.Message))
+        {
+            s.AiTitle = ev.Message.Trim();
+            s.Recent.Add(new LogItem(ev.Utc, icon, ev.Message.Trim()));
+            while (s.Recent.Count > TranscriptState.RecentMax) s.Recent.RemoveAt(0);
+        }
+        if (!string.IsNullOrWhiteSpace(ev.Detail))
+        {
+            s.LastReply = ev.Detail.Trim();
+            s.Recent.Add(new LogItem(ev.Utc, "💬", ev.Detail.Trim()));
+            while (s.Recent.Count > TranscriptState.RecentMax) s.Recent.RemoveAt(0);
+        }
+        else if (!string.IsNullOrWhiteSpace(ev.Message))
+        {
+            s.LastReply = ev.Message.Trim();
         }
     }
 
@@ -573,6 +585,8 @@ public sealed class TranscriptWatcher : IDisposable
                     existing.FilePath = file;
                     existing.FileWriteUtc = latest.LastWriteTimeUtc;
                     existing.IsVirtual = false;
+                    if (existing.NoNews)   // 자리에만 앉혀 둔 시각은 버리고 기록에 적힌 시각을 쓴다
+                        (existing.NoNews, existing.LastEventUtc, existing.BaseSinceUtc) = (false, default, default);
                     s = existing;
                 }
                 else

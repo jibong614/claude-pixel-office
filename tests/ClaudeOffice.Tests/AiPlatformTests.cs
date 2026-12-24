@@ -105,6 +105,21 @@ public class AiPlatformTests
     }
 
     [Fact]
+    public void Configure_WaitsWhenFileIsBrieflyHeldByAnotherProgram()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "ClaudeOffice_AiTest_" + Guid.NewGuid().ToString("N") + ".json");
+        File.WriteAllText(path, "{}");
+        try
+        {
+            var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);   // 지우기·바꾸기를 막는다
+            using var release = new Timer(_ => held.Dispose(), null, 80, Timeout.Infinite);
+            Assert.True(AiPlatformManager.ConfigureMcpFile(path));
+            Assert.Contains("claude-pixel-office", File.ReadAllText(path));
+        }
+        finally { try { File.Delete(path); } catch { } }
+    }
+
+    [Fact]
     public void VirtualSession_MultiAi_BuildsDistinctEmployeeDto()
     {
         var now = DateTime.UtcNow;
@@ -161,6 +176,29 @@ public class AiPlatformTests
         Assert.Equal("리포트", s2.GetProperty("name").GetString());
         Assert.Equal("chatgpt", s2.GetProperty("entry").GetString());
         Assert.Equal("🟢", s2.GetProperty("icon").GetString());
+    }
+
+    [Fact]
+    public void SeatedAi_HasNoNews_UntilRealReportArrives()
+    {
+        var t = new DateTime(2026, 12, 25, 1, 0, 0, DateTimeKind.Utc);
+        var states = new Dictionary<string, TranscriptState>();
+        var seat = new McpUpdateEvent("DEEPSEEK Studio", "DeepSeek", "idle", null, null, t, "deepseek", SeatOnly: true);
+        JsonElement One(DateTime now) => JsonDocument.Parse(SnapshotBuilder.Build(states.Values, now, TimeSpan.FromHours(12))).RootElement.GetProperty("sessions")[0];
+
+        TranscriptWatcher.ApplyMcp(states, seat);
+        var e = One(t.AddSeconds(1));
+        Assert.True(e.GetProperty("noNews").GetBoolean());
+        Assert.False(e.TryGetProperty("reply", out _));          // 하지 않은 답을 적지 않는다
+        Assert.Equal(0, e.GetProperty("recent").GetArrayLength());
+
+        TranscriptWatcher.ApplyMcp(states, new McpUpdateEvent("웹", "로그인", "working", "로그인 화면 고치는 중", null, t.AddMinutes(2), "deepseek"));
+        TranscriptWatcher.ApplyMcp(states, seat with { Utc = t.AddMinutes(3) });   // 다시 앉혀도 진짜 소식을 덮지 않는다
+        Assert.Single(states);
+        e = One(t.AddMinutes(3));
+        Assert.False(e.TryGetProperty("noNews", out _));
+        Assert.Equal("로그인 화면 고치는 중", e.GetProperty("reply").GetString());
+        Assert.Equal(new DateTimeOffset(t.AddMinutes(2)).ToUnixTimeMilliseconds(), e.GetProperty("last").GetInt64());
     }
 
     [Fact]

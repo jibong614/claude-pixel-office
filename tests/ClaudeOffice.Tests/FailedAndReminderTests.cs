@@ -51,6 +51,45 @@ public class FailedAndReminderTests
             : new { id = "s1", name = "결제", act, since, text = "글", team = "acme" } },
     });
 
+    /// <summary>지시를 받은 때(asked)와 걸린 시간의 시작점(job)을 아는 직원.</summary>
+    private static string Job(string act, double at, double? done = null, double asked = 0, double? job = null) =>
+        Snap(act, Ms0 + (long)(at * Min), Ms0 + (long)(at * Min), done is { } d ? Ms0 + (long)(d * Min) : null)
+            .Replace("\"text\"", $"\"asked\":{Ms0 + (long)(asked * Min)},\"job\":{Ms0 + (long)((job ?? asked) * Min)},\"text\"");
+
+    [Fact]
+    public void Done_IsMeasuredFromTheInstruction_EvenAfterAQuestion()
+    {
+        var n = new Notifier();
+        Assert.Empty(See(n, Job("running", 0.1)));
+        Assert.StartsWith("✋", Assert.Single(See(n, Job("asking", 9))).Title);
+        Assert.Empty(See(n, Job("running", 10)));
+        var notice = Assert.Single(See(n, Job("idle", 12, done: 12)));
+        Assert.StartsWith("✅", notice.Title);
+        Assert.Contains("12", notice.Text);
+        Assert.Empty(See(n, Job("idle", 13, done: 12)));                       // 한 번만
+        Assert.Empty(See(n, Job("running", 20, asked: 20)));
+        Assert.Empty(See(n, Job("idle", 21, done: 21, asked: 20)));            // 다음 지시는 금방 끝남
+    }
+
+    [Fact]
+    public void Done_AppStartedMidway_StillTells_ButNotWhatWasAlreadyDone()
+    {
+        var n = new Notifier();
+        Assert.Empty(See(n, Job("running", 14)));
+        Assert.Single(See(n, Job("idle", 15, done: 15)));
+        Assert.Empty(See(new Notifier(), Job("idle", 16, done: 15)));
+    }
+
+    [Fact]
+    public void Done_WokenUpForALittleMore_IsNotToldAgain()
+    {
+        var n = new Notifier();
+        Assert.Empty(See(n, Job("running", 1)));
+        Assert.Single(See(n, Job("idle", 12, done: 12)));
+        Assert.Empty(See(n, Job("running", 40, job: 28)));
+        Assert.Empty(See(n, Job("idle", 41, done: 41, job: 28)));              // 13분째지만 새로 한 것은 1분
+    }
+
     private static List<Notice> See(Notifier n, string json, long? at = null, long seen = 0) => n.OnSnapshot(json, (_, name) => name, _ => seen, at);
 
     [Fact]
@@ -61,6 +100,25 @@ public class FailedAndReminderTests
         var notice = Assert.Single(See(n, Snap("failed", Ms0 + 20 * Min, Ms0 + 20 * Min)));   // 완료 알림 기준(10분)보다 오래 일하다 멈춤
         Assert.StartsWith("⚠️", notice.Title);
         Assert.DoesNotContain("마쳤", notice.Title);
+    }
+
+    [Fact]
+    public void FinishedAfterWaitingForBackground_IsStillReported()
+    {
+        var n = new Notifier();
+        Assert.Empty(See(n, Snap("working", Ms0, Ms0)));
+        Assert.Empty(See(n, Snap("working", Ms0, Ms0 + 24 * Min)));   // 답은 15분에 마쳤고 뒤의 일을 기다렸다
+        Assert.StartsWith("✅", Assert.Single(See(n, Snap("idle", Ms0 + 13 * Min, Ms0 + 25 * Min))).Title);
+    }
+
+    [Fact]
+    public void FinishedWithQuestion_ShowsTheQuestion()
+    {
+        var n = new Notifier();
+        Assert.Empty(See(n, Snap("running", Ms0, Ms0)));
+        var notice = Assert.Single(See(n, Snap("idle", Ms0 + 20 * Min, Ms0 + 20 * Min).Replace("\"text\"", "\"ask\":\"FIX?\",\"text\"")));
+        Assert.StartsWith("❓", notice.Title);
+        Assert.StartsWith("FIX?", notice.Text);
     }
 
     [Fact]

@@ -26,7 +26,8 @@ internal sealed class DayStats
         public DateTime LastUtc;
     }
 
-    public readonly record struct Usage(long In, long Out, long CacheRead, long CacheWrite);
+    /// <summary>Price: API 로 썼을 때의 값(<see cref="ApiPrice"/>). 값을 모르는 모델이면 null.</summary>
+    public readonly record struct Usage(long In, long Out, long CacheRead, long CacheWrite, (double Cost, double Saved)? Price = null);
 
     private readonly SortedDictionary<DateTime, Bucket> _days = new();
     private DateTime _latestDay;
@@ -68,7 +69,7 @@ internal sealed class DayStats
         if (!_days.TryGetValue(day, out var b))
             _days[day] = b = NewDay(day);
 
-        bool prompt = type == "user" && IsPrompt(r);
+        bool prompt = type == "user" && YearLedger.IsPrompt(r);
         if (prompt) b.Prompts++;
         else if (b.LastUtc != default && ts > b.LastUtc && ts - b.LastUtc <= MaxGap)
             b.WorkMs += (long)(ts - b.LastUtc).TotalMilliseconds;
@@ -81,7 +82,8 @@ internal sealed class DayStats
                     b.Tools[name] = b.Tools.GetValueOrDefault(name) + 1;
         if (Str(msg, "id") is { } id && msg.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
         {
-            var usage = new Usage(Num(u, "input_tokens"), Num(u, "output_tokens"), Num(u, "cache_read_input_tokens"), Num(u, "cache_creation_input_tokens"));
+            var usage = new Usage(Num(u, "input_tokens"), Num(u, "output_tokens"), Num(u, "cache_read_input_tokens"), Num(u, "cache_creation_input_tokens"),
+                ApiPrice.Of(Str(msg, "model"), u));
             b.Messages[id] = usage;
             long ctx = usage.In + usage.CacheRead + usage.CacheWrite;
             if (ctx > 0) LastContextTokens = ctx;
@@ -121,24 +123,6 @@ internal sealed class DayStats
             long ctx = inTok + cacheRead;
             if (ctx > 0) LastContextTokens = ctx;
         }
-    }
-
-    /// <summary>사람이 쓴 지시인지(도구 결과·스킬 본문·압축 요약이 아닌 user 줄).</summary>
-    private static bool IsPrompt(JsonElement r)
-    {
-        if (Bool(r, "isMeta") || Bool(r, "isCompactSummary")) return false;
-        if (!r.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object
-            || !msg.TryGetProperty("content", out var c)) return false;
-        if (c.ValueKind == JsonValueKind.String) return true;
-        if (c.ValueKind != JsonValueKind.Array) return false;
-        bool text = false;
-        foreach (var b in c.EnumerateArray())
-        {
-            var t = Str(b, "type");
-            if (t == "tool_result") return false;
-            if (t == "text") text = true;
-        }
-        return text;
     }
 
     /// <summary>
@@ -187,8 +171,10 @@ internal sealed class DayStats
                     {
                         using var doc = JsonDocument.Parse(line);
                         var r = doc.RootElement;
-                        if (r.ValueKind != JsonValueKind.Object || Str(r, "type") is not ("user" or "assistant") || TranscriptParser.Time(r) is not { } ts) continue;
-                        s.Count(r, Str(r, "type")!, ts);
+                        if (r.ValueKind != JsonValueKind.Object || TranscriptParser.Time(r) is not { } ts) continue;
+                        var type = TranscriptParser.Between(r) != null ? "user" : Str(r, "type");
+                        if (type is not ("user" or "assistant")) continue;
+                        s.Count(r, type, ts);
                     }
                     catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
                 }

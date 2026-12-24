@@ -1,13 +1,19 @@
 namespace ClaudeOffice.Monitoring;
 
 /// <summary>결과(tool_result)를 아직 못 받은 도구 호출 = 지금 하고 있는 일.</summary>
-internal sealed record PendingTool(string Id, string Name, string Text, Activity Activity, string Icon, DateTime StartUtc);
+internal sealed record PendingTool(string Id, string Name, string Text, Activity Activity, string Icon, DateTime StartUtc, string? File = null);
+
+/// <summary>뒤에서 돌리는 일. At: 띄울 때까지 쓴 도구 수.</summary>
+internal sealed record BackTask(string Id, bool Intern, string Text, DateTime StartUtc, int At);
 
 /// <summary>직원 상세 패널에 보여 줄 최근 작업 한 줄.</summary>
 internal sealed record LogItem(DateTime Utc, string Icon, string Text);
 
 /// <summary>화이트보드 및 상세 패널에 보여 줄 할 일 항목.</summary>
 internal sealed record TodoItem(string Content, string Status);
+
+/// <summary>이번 지시에서 고친 파일. 줄 수는 고칠 때마다 더하고 뺀 줄의 합이고, 기록에 없으면(인턴) null.</summary>
+internal sealed record ChangedFile(string Path, int? Added, int? Removed, bool IsNew, DateTime Utc);
 
 internal enum WaitKind
 {
@@ -56,6 +62,7 @@ internal sealed class TranscriptState
     public long Offset;
     public bool Initialized;
     public bool IsVirtual;
+    public bool NoNews;           // 자리에만 앉혀 둔 파견 직원 — 앱을 켠 뒤 온 소식이 없다(시각을 보여 주지 않는다)
 
     /// <summary>대화 메시지를 한 번이라도 읽었는지. 메타데이터만 있는 파일에는 책상을 만들지 않는다.</summary>
     public bool Seen;
@@ -70,9 +77,21 @@ internal sealed class TranscriptState
     public string? AgentName;
     public string? LastPrompt;
     public string? LastReply;     // 가장 최근 assistant 답변 요약(알림·상세 패널용)
+    public string? Ask;           // 마지막 답이 나에게 묻는 말로 끝났으면 그 문장
     public string? LastThinking;  // 최근 생각(thinking) 내용
-    public List<TodoItem>? Todos; // TodoWrite 등에서 등록된 할 일 목록
+    public List<TodoItem>? Todos; // TodoWrite·계획(update_plan)에서 등록된 할 일 목록
+    public bool FromPlan;         // Todos 가 계획에서 왔는지 — 계획은 지시마다 새로 세운다
+    public bool PlanOld;          // 새 지시를 받아 지난 계획이 됨(다시 갱신하면 살아난다) — 화면에 내보내지 않는다
+    public readonly List<ChangedFile> Changed = new();   // 이번 지시에서 고친 파일(고친 순서)
+    public DateTime PromptUtc;    // 이번 지시를 받은 시각
+    public DateTime JobUtc;       // 이번 지시에 걸린 시간을 재는 시작점 — 쉰 시간만큼 뒤로 밀린다(지시를 못 본 기록이면 없음)
+    public DateTime JobAtUtc;     // 거기까지 잰 시각
+    public readonly Dictionary<string, BackTask> Back = new(StringComparer.Ordinal);   // 뒤에서 돌려 놓고 아직 끝 신호가 없는 일
+    public int ToolCalls;         // 지금까지 쓴 도구 수(뒤에서 돌린 것이 켜 둔 서버인지 가늠하는 데 쓴다)
+    public DateTime BackEndUtc;   // 답을 마친 뒤 뒤의 일이 끝났다는 신호를 받은 시각
     public bool HasSecret;        // 대화 중 API 키/시크릿 누출 감지 여부
+    /// <summary>LastPrompt 가 일하는 중에 끼워 넣은 말인지. 뒤따르는 last-prompt 줄은 그 전 지시라 덮어쓰지 않게 한다.</summary>
+    public bool LastPromptBetween;
     public bool LastPromptFromPhone;   // 마지막 지시가 휴대폰 원격 지시(뒤따르는 last-prompt 줄은 PC 에서 친 옛 지시라 덮어쓰지 않는다)
     public string? Cwd;
     public string? Entrypoint;    // claude-vscode, cli ...

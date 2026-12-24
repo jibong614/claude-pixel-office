@@ -10,7 +10,7 @@ internal sealed record Notice(string Title, string Text, string? SessionId);
 /// PC 알림을 띄울 때를 고른다 — 감시기가 만든 스냅샷(JSON)을 받아 직원별 상태 변화를 본다.
 ///   - ✋ 승인·질문을 기다리기 시작함(훅 없이 추정한 승인 대기는 15초 넘게 이어질 때만 — 잠깐 걸린 파일 수정을 잘못 알리지 않게)
 ///   - ⚠️ 오류로 멈춤(로그인 풀림·사용 한도 등)
-///   - 오래(설정 분 넘게) 일하던 직원이 일을 마치고 쉬기 시작함
+///   - 지시를 받고 답을 마치기까지 오래(설정 분 넘게) 걸린 일이 끝남 — 화면의 "○분 걸림"과 같은 시간(job)으로 잰다
 ///   - 위의 ✋·⚠️ 를 설정 분 넘게 그대로 둠(최대 3번), 켜 두었으면 마친 일을 확인하지 않음(한 번)
 /// 띄울지 말지(창을 보고 있는지·방해 금지 시간)는 부르는 쪽이 정한다. 감시 스레드와 시계(조용할 때는 스냅샷이 새로 나오지 않아서)에서 불린다.
 /// </summary>
@@ -31,7 +31,11 @@ internal sealed class Notifier
         public long WaitNoticeAt;   // 마지막으로 ✋·⚠️ 를 알린 시각(ms)
         public int WaitAgain;       // 이번 기다림에서 다시 알린 횟수
         public long DoneReminded;   // 확인하라고 다시 알린 "마친 시각"
+        public long Done;        // 마지막으로 본 "마친 시각". 처음 볼 때 이미 마쳤던 일은 알리지 않는다
+        public long Asked;       // 지금 재는 지시를 받은 시각
+        public long Told;        // 그 지시로 이미 알린 걸린 시간(ms) — 알림을 받고 깨어나 조금 더 일한 것을 또 알리지 않게
         public long BusySince;   // 이번 일을 시작한 시각(ms). 0 = 일하는 중 아님
+        public long BusyAt;      // 일하는 것을 마지막으로 본 시각(ms) — 뒤의 일을 기다리다 끝나면 답을 마친 시각은 한참 전일 수 있다
     }
 
     private const int MaxAgain = 3;
@@ -66,7 +70,9 @@ internal sealed class Notifier
             var text = e.GetProperty("text").GetString() ?? "";
             var team = e.GetProperty("team").GetString() ?? "";
             seen.Add(id);
-            if (!_tracks.TryGetValue(id, out var t)) _tracks[id] = t = new Track();
+            var ask = e.TryGetProperty("ask", out var ak) && ak.ValueKind == JsonValueKind.String ? ak.GetString() : null;   // 물어보며 마쳤으면 그 말
+            long finished = Ms(e, "done"), job = Ms(e, "job"), asked = Ms(e, "asked");
+            if (!_tracks.TryGetValue(id, out var t)) _tracks[id] = t = new Track { Done = finished };
 
             // ✋ 기다리기 시작 · ⚠️ 오류로 멈춤
             if (act is "waiting" or "asking" or "failed")
@@ -103,30 +109,41 @@ internal sealed class Notifier
                 {
                     t.DoneReminded = done;
                     if (passed < TooOld.TotalMilliseconds)
-                        notices.Add(new Notice(L.T($"📋 {name} 결재 대기", $"📋 {name} is waiting for review"),
+                        notices.Add(new Notice(ask != null ? L.T($"❓ {name} 답을 기다려요", $"❓ {name} is waiting for your answer") : L.T($"📋 {name} 결재 대기", $"📋 {name} is waiting for review"),
                             L.T($"마친 지 {Duration(now - done)} 지났어요 · {team}", $"Finished {Duration(now - done)} ago · {team}"), id));
                 }
             }
 
             // 오래 걸린 일이 끝남
-            if (Busy.Contains(act))
+            if (asked != t.Asked) (t.Asked, t.Told) = (asked, 0);
+            if (job > 0)
+            {
+                if (Busy.Contains(act)) t.BusyAt = now;
+                if (finished > 0 && finished != t.Done)
+                {
+                    t.Done = finished;
+                    Finished(finished - job, Math.Max(finished, t.BusyAt));
+                }
+            }
+            else if (Busy.Contains(act))   // 지시를 받은 때를 모르는 직원(파견 직원, 앞부분을 못 읽은 긴 기록)은 일하는 모습을 본 때부터
             {
                 if (t.BusySince == 0) t.BusySince = since;
+                t.BusyAt = now;
             }
             else
             {
-                if (act == "idle" && t.BusySince > 0)
-                {
-                    long worked = since - t.BusySince;
-                    if (s.NotifyDone && worked >= s.NotifyDoneMinutes * 60_000L && now - since < TooOld.TotalMilliseconds)
-                    {
-                        var reply = e.TryGetProperty("reply", out var rp) && rp.ValueKind == JsonValueKind.String ? rp.GetString() : null;
-                        var meta = L.T($"{Duration(worked)} 동안 일했어요 · {team}", $"Worked for {Duration(worked)} · {team}");
-                        var body = !string.IsNullOrWhiteSpace(reply) ? $"{ToolCatalog.Clip(reply.Trim(), 110)}\n{meta}" : meta;
-                        notices.Add(new Notice(L.T($"✅ {name} 일을 마쳤어요", $"✅ {name} is done"), body, id));
-                    }
-                }
+                if (act == "idle" && t.BusySince > 0) Finished(since - t.BusySince, Math.Max(since, t.BusyAt));
                 t.BusySince = 0;   // 쉬는 중·질문 중·잠·퇴근이면 다음 일은 새로 센다
+            }
+
+            void Finished(long worked, long when)
+            {
+                if (!s.NotifyDone || worked - t.Told < s.NotifyDoneMinutes * 60_000L || now - when >= TooOld.TotalMilliseconds) return;
+                t.Told = job > 0 ? worked : 0;
+                var reply = e.TryGetProperty("reply", out var rp) && rp.ValueKind == JsonValueKind.String ? rp.GetString() : null;
+                var meta = L.T($"{Duration(worked)} 걸렸어요 · {team}", $"Took {Duration(worked)} · {team}");
+                var body = ask != null ? $"{ToolCatalog.Clip(ask, 160)}\n{meta}" : !string.IsNullOrWhiteSpace(reply) ? $"{ToolCatalog.Clip(reply.Trim(), 110)}\n{meta}" : meta;
+                notices.Add(new Notice(ask != null ? L.T($"❓ {name} 물어봤어요", $"❓ {name} has a question") : L.T($"✅ {name} 일을 마쳤어요", $"✅ {name} is done"), body, id));
             }
         }
         foreach (var id in _tracks.Keys.Where(k => !seen.Contains(k)).ToList()) _tracks.Remove(id);
@@ -139,6 +156,8 @@ internal sealed class Notifier
         }
         return notices;
     }
+
+    private static long Ms(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : 0;
 
     private static string Duration(long ms)
     {
