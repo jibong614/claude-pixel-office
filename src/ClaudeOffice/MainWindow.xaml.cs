@@ -1189,7 +1189,72 @@ public partial class MainWindow : Window
         ChatLog? log = null;
         try { if (path != null) log = await Task.Run(() => ChatHistory.Read(path)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        _chatShown = (sid, log?.Items.Where(x => x.Who == "ai").Select(x => x.Text).ToList() ?? []);
         PostChat(new { type = "chat", id = sid, items = log?.Items, cut = log?.Cut ?? false });
+    }
+
+    private (string Sid, List<string> Said) _chatShown = ("", []);   // 대화방에 보여 준 답
+
+    /// <summary>이 직원의 답(마지막 답, 열어 둔 대화방)과 작업 폴더, 고친 파일.</summary>
+    private (List<string> Said, string? Cwd, List<string> Changed)? SaidBy(string sid)
+    {
+        if (_watcher.LastSnapshot is not { } snap) return null;
+        using var doc = JsonDocument.Parse(snap);
+        foreach (var s in doc.RootElement.GetProperty("sessions").EnumerateArray())
+        {
+            if (s.GetProperty("id").GetString() != sid) continue;
+            List<string> said = s.TryGetProperty("reply", out var r) && r.GetString() is { } reply ? [reply] : [];
+            if (_chatShown.Sid == sid) said.AddRange(_chatShown.Said);
+            return (said, s.TryGetProperty("cwd", out var c) ? c.GetString() : null,
+                s.TryGetProperty("changes", out var ch) ? ch.GetProperty("files").EnumerateArray().Select(f => f.GetProperty("path").GetString()).OfType<string>().ToList() : []);
+        }
+        return null;
+    }
+
+    /// <summary>지금 스냅샷에 있는, 그 직원이 건네준 파일들.</summary>
+    private List<string> GivenBy(string sid)
+    {
+        if (_watcher.LastSnapshot is not { } snap) return [];
+        using var doc = JsonDocument.Parse(snap);
+        foreach (var s in doc.RootElement.GetProperty("sessions").EnumerateArray())
+            if (s.GetProperty("id").GetString() == sid)
+                return s.TryGetProperty("given", out var g) ? g.EnumerateArray().Select(x => x.GetProperty("path").GetString()).OfType<string>().ToList() : [];
+        return [];
+    }
+
+    private async Task SendGivenAsync(string sid)
+    {
+        var paths = GivenBy(sid);
+        if (paths.Count == 0) return;
+        var files = await Task.Run(() => paths.Select(p => (Path: p, Is: GivenPreview.Of(p))).Select(x => new { path = x.Path, gone = x.Is.Gone, img = x.Is.Img }).ToList());
+        PostChat(new { type = "given", id = sid, files });
+    }
+
+    private async Task SendRefsAsync(string sid, List<string> refs)
+    {
+        if (SaidBy(sid) is not { } by) return;
+        var real = await Task.Run(() => refs.Where(x => SaidLinks.PathOf(x, by.Cwd, by.Changed) != null).ToList());
+        if (real.Count > 0) Post(JsonSerializer.Serialize(new { type = "refs", id = sid, refs = real }));
+    }
+
+    private void OpenSaid(string sid, string text)
+    {
+        // 화면이 보낸 글을 그대로 믿지 않는다 — 그 직원의 답에 정말 적혀 있어야 연다
+        if (SaidBy(sid) is not { } by || !by.Said.Any(x => x.Contains(text, StringComparison.Ordinal))) return;
+        var web = SaidLinks.WebOf(text);
+        var path = web is null ? SaidLinks.PathOf(text, by.Cwd, by.Changed) : null;
+        if (web is null && path is null)
+        {
+            Post(JsonSerializer.Serialize(new { type = "toast", msg = L.T("파일이 없어요. 옮기거나 지웠을 수 있어요.", "The file is gone. It may have been moved or deleted."), icon = "📄" }));
+            return;
+        }
+        if (App.Offscreen) return;
+        try
+        {
+            Process.Start(web != null ? new ProcessStartInfo(web) { UseShellExecute = true }
+                : new ProcessStartInfo("explorer.exe", Directory.Exists(path) ? $"\"{path}\"" : $"/select,\"{path}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
 
     /// <summary>야간 당직의 아침 브리핑: 그 시간대에 끝난 일을 기록 파일에서 모아 본창에 준다.</summary>
@@ -1734,6 +1799,30 @@ public partial class MainWindow : Window
                         else if (!App.Offscreen)
                             Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{changed}\"") { UseShellExecute = true });
                     }
+                    break;
+                case "given":   // 건네준 파일이 아직 있는지, 그림이면 작은 그림까지
+                    if (!App.DemoMode && root.TryGetProperty("id", out var gvId) && gvId.GetString() is { Length: > 0 } givenSid)
+                        _ = SendGivenAsync(givenSid);
+                    break;
+                case "show-given":   // 건네준 파일을 탐색기에서 짚어 준다(열거나 실행하지 않는다)
+                    if (!App.DemoMode && root.TryGetProperty("id", out var sgId) && sgId.GetString() is { Length: > 0 } sgSid && root.TryGetProperty("path", out var sgPath)
+                        && GivenBy(sgSid).Contains(sgPath.GetString() ?? ""))
+                    {
+                        if (SaidLinks.OnDisk(sgPath.GetString()) is not { } given)
+                            Post(JsonSerializer.Serialize(new { type = "toast", msg = L.T("파일이 없어요. 옮기거나 지웠을 수 있어요.", "The file is gone. It may have been moved or deleted."), icon = "📄" }));
+                        else if (!App.Offscreen)
+                            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{given}\"") { UseShellExecute = true });
+                    }
+                    break;
+                case "refs":   // 답에 적힌 것 중 정말 있는 파일만 누를 수 있게 — 화면이 묻고 앱이 골라 준다
+                    if (!App.DemoMode && root.TryGetProperty("id", out var rfId) && rfId.GetString() is { Length: > 0 } refSid
+                        && root.TryGetProperty("refs", out var rfs) && rfs.ValueKind == JsonValueKind.Array)
+                        _ = SendRefsAsync(refSid, rfs.EnumerateArray().Take(300).Select(x => x.GetString()).OfType<string>().ToList());
+                    break;
+                case "open-said":   // 답에 적힌 주소는 브라우저로, 파일은 탐색기에서 짚어 준다(열거나 실행하지 않는다)
+                    if (!App.DemoMode && root.TryGetProperty("id", out var osId) && osId.GetString() is { Length: > 0 } saidSid
+                        && root.TryGetProperty("ref", out var osRef) && osRef.GetString() is { Length: > 0 } said)
+                        OpenSaid(saidSid, said);
                     break;
                 case "new-chat":   // 새 직원 부르기: 새 콘솔 창에 Claude Code 를 연다
                     if (!App.DemoMode && root.TryGetProperty("cwd", out var ncCwd) && ncCwd.GetString() is { Length: > 0 } newCwd)

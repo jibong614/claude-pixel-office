@@ -32,6 +32,7 @@ internal sealed class Notifier
         public int WaitAgain;       // 이번 기다림에서 다시 알린 횟수
         public long DoneReminded;   // 확인하라고 다시 알린 "마친 시각"
         public long Done;        // 마지막으로 본 "마친 시각". 처음 볼 때 이미 마쳤던 일은 알리지 않는다
+        public string AskTold = "";   // 이미 알린(또는 처음 볼 때 있던) 질문 — "지시 시각|질문"
         public long Asked;       // 지금 재는 지시를 받은 시각
         public long Told;        // 그 지시로 이미 알린 걸린 시간(ms) — 알림을 받고 깨어나 조금 더 일한 것을 또 알리지 않게
         public long BusySince;   // 이번 일을 시작한 시각(ms). 0 = 일하는 중 아님
@@ -39,6 +40,7 @@ internal sealed class Notifier
     }
 
     private const int MaxAgain = 3;
+    private const long AskQuiet = 3 * 60_000;   // 물어보며 마친 뒤 이만큼 답이 없으면 알린다(금방 답하는 대화에서는 조용히)
     private readonly object _lock = new();
     private readonly Dictionary<string, Track> _tracks = new(StringComparer.Ordinal);
 
@@ -72,7 +74,7 @@ internal sealed class Notifier
             seen.Add(id);
             var ask = e.TryGetProperty("ask", out var ak) && ak.ValueKind == JsonValueKind.String ? ak.GetString() : null;   // 물어보며 마쳤으면 그 말
             long finished = Ms(e, "done"), job = Ms(e, "job"), asked = Ms(e, "asked");
-            if (!_tracks.TryGetValue(id, out var t)) _tracks[id] = t = new Track { Done = finished };
+            if (!_tracks.TryGetValue(id, out var t)) _tracks[id] = t = new Track { Done = finished, AskTold = finished > 0 ? $"{asked}|{ask}" : "" };
 
             // ✋ 기다리기 시작 · ⚠️ 오류로 멈춤
             if (act is "waiting" or "asking" or "failed")
@@ -136,10 +138,20 @@ internal sealed class Notifier
                 t.BusySince = 0;   // 쉬는 중·질문 중·잠·퇴근이면 다음 일은 새로 센다
             }
 
+            // ❓ 물어보며 마쳤는데 답이 없음 — 짧은 일은 위의 "오래 걸린 일" 알림에 걸리지 않는다
+            if (s.NotifyWaiting && ask != null && finished > 0 && act is "idle" or "sleeping" && t.AskTold != $"{asked}|{ask}" && now - Math.Max(finished, t.BusyAt) >= AskQuiet)
+            {
+                t.AskTold = $"{asked}|{ask}";
+                if (now - Math.Max(finished, t.BusyAt) < TooOld.TotalMilliseconds && !(seenAt?.Invoke(id) >= finished))
+                    notices.Add(new Notice(L.T($"❓ {name} 답을 기다려요", $"❓ {name} is waiting for your answer"),
+                        $"{ToolCatalog.Clip(ask, 160)}\n{L.T($"물어본 지 {Duration(now - finished)} · {team}", $"Asked {Duration(now - finished)} ago · {team}")}", id));
+            }
+
             void Finished(long worked, long when)
             {
                 if (!s.NotifyDone || worked - t.Told < s.NotifyDoneMinutes * 60_000L || now - when >= TooOld.TotalMilliseconds) return;
                 t.Told = job > 0 ? worked : 0;
+                if (ask != null) t.AskTold = $"{asked}|{ask}";
                 var reply = e.TryGetProperty("reply", out var rp) && rp.ValueKind == JsonValueKind.String ? rp.GetString() : null;
                 var meta = L.T($"{Duration(worked)} 걸렸어요 · {team}", $"Took {Duration(worked)} · {team}");
                 var body = ask != null ? $"{ToolCatalog.Clip(ask, 160)}\n{meta}" : !string.IsNullOrWhiteSpace(reply) ? $"{ToolCatalog.Clip(reply.Trim(), 110)}\n{meta}" : meta;

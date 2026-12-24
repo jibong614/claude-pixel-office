@@ -1,3 +1,4 @@
+using System.Text.Json;
 namespace ClaudeOffice.Monitoring;
 
 /// <summary>결과(tool_result)를 아직 못 받은 도구 호출 = 지금 하고 있는 일.</summary>
@@ -139,9 +140,14 @@ internal sealed class TranscriptState
     /// </summary>
     public Dictionary<string, DayStats>? Copied;
 
+    /// <summary>일한 폴더들 — 근무 일지의 "남긴 커밋"을 여기서 찾는다.</summary>
+    public readonly HashSet<string> Dirs = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxDirs = 400;
+
     /// <summary>user·assistant 줄 하나를 근무 일지에 센다. 베낀 줄은 원래 대화의 sessionId 를 그대로 갖고 있다.</summary>
     public void Count(System.Text.Json.JsonElement r, string type, DateTime ts)
     {
+        if (Dirs.Count < MaxDirs) Dirs.UnionWith(CommitLog.DirsOf(r));
         // 인턴 기록의 sessionId 는 소속 세션의 것이라 견주지 않는다
         if (ParentId != null || ToolCatalog.Str(r, "sessionId") is not { Length: > 0 } sid || sid.Equals(Id, StringComparison.OrdinalIgnoreCase))
         {
@@ -153,6 +159,45 @@ internal sealed class TranscriptState
         stats.Add(r, type, ts);
         if (stats.LastContextTokens > 0) Today.LastContextTokens = stats.LastContextTokens;   // 이어받은 대화의 문맥 크기는 그대로 이어진다
     }
+
+    /// <summary>직원이 건네준 파일(최근 것부터). 바꿀 때마다 새로 만든다.</summary>
+    public (DateTime Utc, string Path, string? Caption, string Tool)[] Given = [];
+    private const int MaxGiven = 12;
+
+    public void NoteGiven(System.Text.Json.JsonElement input, string tool, string? cwd, DateTime ts)
+    {
+        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array) return;
+        var caption = ToolCatalog.Str(input, "caption") is { } c ? ToolCatalog.Clip(c, 160) : null;
+        var now = files.EnumerateArray().Where(f => f.ValueKind == JsonValueKind.String).Select(f => f.GetString()!.Replace('/', '\\')).Where(f => f.Length is > 0 and < 400)
+            .Select(f => f.Length > 1 && f[1] == ':' || f.StartsWith('\\') || cwd is null ? f : cwd.TrimEnd('\\', '/') + '\\' + f)
+            .Select(f => (ts, f, caption, tool)).ToArray();
+        // 같은 파일을 다시 건네면 나중 것만
+        Given = [.. now.Concat(Given).OrderByDescending(x => x.Item1).DistinctBy(x => x.Item2, StringComparer.OrdinalIgnoreCase).Take(MaxGiven)];
+    }
+
+    /// <summary>긴 기록의 앞부분에서도 찾는다.</summary>
+    public void NoteGivenIn(JsonElement line, DateTime ts)
+    {
+        if (!line.TryGetProperty("message", out var m) || m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array) return;
+        foreach (var b in content.EnumerateArray())
+            if (ToolCatalog.Str(b, "type") == "tool_use" && ToolCatalog.Str(b, "name") == "SendUserFile" && b.TryGetProperty("input", out var input))
+                NoteGiven(input, ToolCatalog.Str(b, "id") ?? "", ToolCatalog.Str(line, "cwd"), ts);
+    }
+
+    /// <summary>마지막 대화 압축: 언제, 저절로였는지, 토큰이 얼마에서 얼마로 줄었는지(없으면 null).</summary>
+    public (DateTime Utc, bool Auto, long From, long To)? Packed;
+
+    public void NotePacked(JsonElement r, DateTime ts)
+    {
+        if (!r.TryGetProperty("compactMetadata", out var m) || m.ValueKind != JsonValueKind.Object) return;
+        long from = ToolCatalog.Num(m, "preTokens"), to = ToolCatalog.Num(m, "postTokens");
+        if (from <= 0 || to <= 0 || Packed?.Utc > ts) return;
+        Packed = (ts, ToolCatalog.Str(m, "trigger") != "manual", from, to);
+        // 다음 답이 오기 전까지 압축 전 길이가 그대로 보이지 않게(갈라져 나온 대화는 베껴 온 쪽 숫자가 다시 덮는다)
+        Today.LastContextTokens = to;
+        if (Copied != null) foreach (var c in Copied.Values) if (c.LastContextTokens > 0) c.LastContextTokens = to;
+    }
+
     public DateTime EndedUtc;     // SessionEnd 를 받은 시각. 그 뒤로 대화가 이어지면(resume) 무시된다
 
     /// <summary>마지막으로 일한 시각. 대화 기록의 timestamp 기준(파일 수정 시각은 메타데이터 줄 때문에 부정확).</summary>

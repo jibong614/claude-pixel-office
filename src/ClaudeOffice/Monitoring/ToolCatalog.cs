@@ -42,6 +42,7 @@ internal static partial class ToolCatalog
     public static (Activity Activity, string Icon) Classify(string tool)
     {
         if (tool == PlanTool) return (Activity.Planning, "📋");
+        if (IsTerminalLook(tool)) return (Activity.Reading, "🖥️");
         switch (LinkOf(tool))
         {
             case Link.Browser: return (Activity.Browsing, "🌐");
@@ -63,9 +64,13 @@ internal static partial class ToolCatalog
             "Agent" or "Task" or "Workflow" or "SendMessage" => (Activity.Delegating, "👥"),
             "TodoWrite" or "TaskCreate" or "TaskUpdate" or "TaskList" or "TaskGet" or "EnterPlanMode" => (Activity.Planning, "📋"),
             "AskUserQuestion" or "ExitPlanMode" => (Activity.Asking, "✋"),
+            "SubagentHandback" => (Activity.Talking, "💬"),
+            "SendUserFile" => (Activity.Working, "🎁"),
             _ => (Activity.Working, "🛠️"),
         };
     }
+
+    private static bool IsTerminalLook(string tool) => tool is "mcp__terminal__read_terminal" or "mcp__terminal__list_terminal_tabs";
 
     /// <summary>
     /// 파일을 고치는 도구. 승인이 필요 없으면 1초 안에 끝나므로,
@@ -148,6 +153,10 @@ internal static partial class ToolCatalog
             case "KillShell": return L.T("실행 멈추는 중", "Stopping a run");
             case PlanTool: return L.T("할 일 정리 중", "Sorting to-dos");
             case "SendUserFile": return L.T("파일 건네는 중", "Handing over a file");
+            case "SubagentHandback": return L.T("결과 보고하는 중", "Reporting back");
+            case "mcp__terminal__read_terminal":
+            case "mcp__terminal__list_terminal_tabs": return L.T("터미널 화면 보는 중", "Reading the terminal");
+            case "mcp__terminal__stop_terminal_tab": return L.T("실행 멈추는 중", "Stopping a run");
             case "ReportFindings": return L.T("점검 결과 정리 중", "Writing up findings");
             case "Artifact": return L.T("결과 페이지 만드는 중", "Making a page");
             case "ScheduleWakeup":

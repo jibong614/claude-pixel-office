@@ -14,7 +14,7 @@
  */
 
 // 이 화면 파일의 버전 — csproj 의 <Version> 과 같아야 한다(다르면 빌드가 멈춘다). 휴대폰 화면이 최신인지 설정 맨 위에 보여 준다
-const PAGE_VERSION = '1.9.90';
+const PAGE_VERSION = '1.9.97';
 
 // ───────────────────────────── 연결 ─────────────────────────────
 
@@ -7461,7 +7461,8 @@ function drawSelection(d, selected) {
   ctx.lineWidth = 2;
   ctx.strokeStyle = selected ? '#ffe28a' : 'rgba(255,255,255,0.35)';
   ctx.setLineDash(selected ? [7, 4] : []);
-  pixelBox(ctx, Math.round(d.x * U + 2), Math.round(d.y * U + 2), CELL_W * U - 4, (CELL_H - 2) * U, 2);
+  const h = Math.max((CELL_H - 2) * U, 53 * U + fontName + fontSmall + 7);   // 이름 아래 상태 글자까지 감싼다(글자를 가로지르지 않게)
+  pixelBox(ctx, Math.round(d.x * U + 2), Math.round(d.y * U + 2), CELL_W * U - 4, Math.round(h), 2);
   ctx.stroke();
   ctx.restore();
 }
@@ -7520,7 +7521,7 @@ function drawDeskBubble(d, t) {
       if (s.ctx && (s.ctx / ctxLimit(s)) >= 0.85) {
         const cCycle = ((t + hash(s.id) * 311) % 18000) / 1000;
         if (cCycle < 6) {
-          text = T('💭 😵 뇌 용량 포화! /compact 필요', '💭 😵 Context full! /compact needed');
+          text = T('📦 곧 대화를 압축해요', '📦 Compacting soon');
           drawBubble(cx, ay, text, BUBBLE.thought, t, CELL_W * U - 6);
           return;
         }
@@ -7831,6 +7832,35 @@ const broadcastModalEl = $('broadcastModal'), bcCloseBtn = $('bcClose'), bcSessi
 const nightShiftModalEl = $('nightShiftModal'), nsCloseBtn = $('nsClose'), nsToggleBtn = $('nsToggleBtn'), nsReportContent = $('nsReportContent'), nsCopyBtn = $('nsCopyBtn');
 const settingsEl = $('settings'), settingsBody = $('sBody'), drawerTab = $('drawerTab');
 
+/**
+ * 상단 표시가 간판을 덮거나 화면 밖으로 나가지 않게: 자리가 모자라면 말을 빼고 그림과 숫자만(💻 작업 3 → 💻 3),
+ * 그래도 모자라면 버튼만 남긴다. 휴대폰(600px 이하)은 맨 위 막대로 줄바꿈하므로 그대로 둔다.
+ */
+let hudParts = [];
+/** 항목마다 묶어서 넣는다 — 휴대폰에서 줄이 바뀔 때 그림과 글이 떨어지지 않게. */
+function putHud(parts, gap) {
+  summaryEl.replaceChildren(...parts.flatMap((p, i) => {
+    const x = elem('span', 'hud-part');
+    setPixelContent(x, p);
+    return i ? [gap, x] : [x];
+  }));
+}
+function fitHud() {
+  const cls = document.body.classList;
+  summaryEl.hidden = false;
+  hudEl.style.visibility = '';
+  summaryEl.title = '';
+  putHud(hudParts, ' \u00a0·\u00a0 ');
+  if (innerWidth <= 600 || cls.contains('mode-office')) return;
+  const room = innerWidth - (cls.contains('panel-open') ? DRAWER_W : 0) - 18;
+  if (hudEl.offsetWidth <= room - (6 + plaqueWidth() + 23) * U) return;   // 간판과 벽시계까지 비켜 선다
+  putHud(hudParts.map((p) => (/\d/.test(p) ? p.replace(/^(\S+)\s.*?(\d+)\D*$/, '$1 $2') : p.split(' ')[0])), ' ');
+  summaryEl.title = hudParts.join('  ·  ');
+  if (hudEl.offsetWidth <= room) return;
+  summaryEl.hidden = true;
+  if (hudEl.offsetWidth > room) hudEl.style.visibility = 'hidden';   // 서랍을 편 좁은 창: 버튼도 들어갈 자리가 없다
+}
+
 function refreshHud() {
   if (SETTINGS_WINDOW || WIDGET_WINDOW) {
     document.body.style.setProperty('--hud-h', '0px');
@@ -7845,7 +7875,7 @@ function refreshHud() {
     else if (a.busy) busy++;
     else if (!needsReview(s)) rest++;
   }
-  const review = data.sessions.filter(needsReview).length;
+  const review = data.sessions.filter(needsReview).length, asked = data.sessions.filter((s) => s.ask && needsReview(s)).length;
   const boxCount = $('hudBoxCount');
   boxCount.textContent = wait + review;
   btnBox.classList.toggle('wait', wait > 0);
@@ -7859,14 +7889,16 @@ function refreshHud() {
   }
   if (busy) parts.push(T(`💻 작업 ${busy}`, `💻 Working ${busy}`));
   if (wait) parts.push(T(`✋ 확인 필요 ${wait}`, `✋ Needs you ${wait}`));
-  if (review) parts.push(T(`📋 결재 대기 ${review}`, `📋 To review ${review}`));
+  if (asked) parts.push(`❓ ${ASK_LABEL} ${asked}`);
+  if (review > asked) parts.push(T(`📋 결재 대기 ${review - asked}`, `📋 To review ${review - asked}`));
   if (rest) parts.push(T(`☕ 휴식 ${rest}`, `☕ Resting ${rest}`));
   if (away) parts.push(T(`🚪 퇴근 ${away}`, `🚪 Gone home ${away}`));
   // 숫자는 숨긴 직원까지 센다(숨긴 직원이 승인을 기다려도 ✋ 개수·창 제목으로는 알 수 있게)
   const shown = visibleSessions().length;
   const cut = data.sessions.filter((s) => showAway || s.act !== 'away').length - shown;
   if (cut > 0) parts.push(T(`🙈 숨김 ${cut}`, `🙈 Hidden ${cut}`));
-  summaryEl.textContent = parts.join('  ·  ');
+  hudParts = parts;
+  fitHud();
   // 좁은 화면에서는 상단 표시가 맨 위 막대가 된다(office.css) — 그 높이만큼 사무실을 내려 간판을 덮지 않게
   document.body.style.setProperty('--hud-h', innerWidth <= 600 ? `${hudEl.offsetHeight}px` : '0px');
   refreshEmpty(shown);
@@ -9692,7 +9724,7 @@ function renderNightShiftModal() {
     row.append(head);
     if (x.prompt) row.append(elem('p', 'ib-text dim', x.prompt));
     const said = x.fail ? `⚠️ ${x.fail}` : x.reply;
-    if (said) row.append(elem('p', 'ib-text', said));
+    if (said) row.append(elem('p', 'ib-text', plainMd(said)));
     if ((data.sessions || []).some((s) => s.id === x.sid)) {   // 사무실에 있는 직원이면 눌러서 대화방으로
       row.classList.add('open');
       row.tabIndex = 0;
@@ -10058,12 +10090,12 @@ let aiPlatforms = [];
 let aiMcpSnippet = '';
 
 const PRESET_AI_PLATFORMS = [
-  { id: 'cursor', name: 'Cursor 에디터', type: 'mcp', icon: '⚡', description: 'Cursor AI 에디터 MCP 연동 (~/.cursor/mcp.json)' },
-  { id: 'windsurf', name: 'Windsurf 에디터', type: 'mcp', icon: '🏄', description: 'Codeium Windsurf 에디터 MCP 연동' },
-  { id: 'chatgpt', name: 'ChatGPT (데스크톱/웹)', type: 'webhook', icon: '🟢', description: 'OpenAI ChatGPT 맞춤형 지침 및 웹훅 연동' },
-  { id: 'gemini', name: 'Google Gemini (웹/API)', type: 'webhook', icon: '✨', description: 'Google Gemini 웹 대화 및 REST API 웹훅 연동' },
-  { id: 'deepseek', name: 'DeepSeek / 로컬 LLM', type: 'webhook', icon: '🐬', description: 'DeepSeek 및 Ollama 등 내 PC 로컬 LLM 연동' },
-  { id: 'antigravity', name: 'Google Antigravity (Gemini)', type: 'mcp', icon: '✨', description: 'Google Antigravity IDE Gemini 에이전트 MCP 연동' }
+  { id: 'cursor', name: T('Cursor 에디터', 'Cursor editor'), type: 'mcp', icon: '⚡', description: T('Cursor AI 에디터 MCP 연동 (~/.cursor/mcp.json)', 'Connects the Cursor AI editor over MCP (~/.cursor/mcp.json)') },
+  { id: 'windsurf', name: T('Windsurf 에디터', 'Windsurf editor'), type: 'mcp', icon: '🏄', description: T('Codeium Windsurf 에디터 MCP 연동', 'Connects the Codeium Windsurf editor over MCP') },
+  { id: 'chatgpt', name: T('ChatGPT (데스크톱/웹)', 'ChatGPT (desktop/web)'), type: 'webhook', icon: '🟢', description: T('OpenAI ChatGPT 맞춤형 지침 및 웹훅 연동', 'Connects OpenAI ChatGPT with custom instructions and a webhook') },
+  { id: 'gemini', name: T('Google Gemini (웹/API)', 'Google Gemini (web/API)'), type: 'webhook', icon: '✨', description: T('Google Gemini 웹 대화 및 REST API 웹훅 연동', 'Connects Google Gemini web chats and the REST API with a webhook') },
+  { id: 'deepseek', name: T('DeepSeek / 로컬 LLM', 'DeepSeek / local LLM'), type: 'webhook', icon: '🐬', description: T('DeepSeek 및 Ollama 등 내 PC 로컬 LLM 연동', 'Connects DeepSeek, Ollama and other LLMs on your PC') },
+  { id: 'antigravity', name: 'Google Antigravity (Gemini)', type: 'mcp', icon: '✨', description: T('Google Antigravity IDE Gemini 에이전트 MCP 연동', 'Connects the Gemini agent in Google Antigravity IDE over MCP') }
 ];
 
 function getHiddenPlatformIds() {
@@ -10510,6 +10542,37 @@ if (btnTestClockInGpt) {
 const news = (ver, date, title, enTitle, items) =>
   ({ id: 'v' + ver, ver: 'v' + ver, date, title, enTitle, items: items.map((x) => x[0]), enItems: items.map((x) => x[1]) });
 const UPDATE_NEWS = [
+  news('1.9.97', '2026-12-25', '겹치던 알림과 상단 메뉴를 고쳤어요', 'Overlapping Alerts and Top Bar Fixed', [
+    ['아래쪽 알림이 서로 겹치거나 음악 막대와 직원 상세를 가리지 않아요', 'Alerts no longer cover each other, the music bar or employee details'],
+    ['창이 좁으면 상단 메뉴가 그림과 숫자로 짧아져 간판을 가리지 않아요', 'In narrow windows the top bar shortens to icons and numbers instead of covering the sign'],
+  ]),
+  news('1.9.96', '2026-12-25', '건네준 파일을 모아 보여 줘요', 'Files Handed to You', [
+    ['직원이 건네준 파일을 직원 상세에서 볼 수 있어요. 그림은 작게 바로 보여요', 'See the files an employee handed to you, with small previews for pictures'],
+    ['파일을 누르면 탐색기에서 짚어 줘요', 'Click a file to find it in Explorer'],
+  ]),
+  news('1.9.95', '2026-12-25', '놓친 질문을 알려 줘요', 'No More Missed Questions', [
+    ['짧은 일이라도 물어보며 마쳤는데 3분 동안 답이 없으면 알려 드려요', 'Get a notification when a question goes unanswered for 3 minutes, even after a short task'],
+    ['금방 답하거나 이미 확인한 질문은 알리지 않아요', 'No notification if you answer quickly or have already seen it'],
+  ]),
+  news('1.9.94', '2026-12-25', '답에 적힌 파일과 주소를 눌러요', 'Click Files and Links in Answers', [
+    ['답에 적힌 파일을 누르면 탐색기에서 짚어 주고, 웹 주소는 브라우저로 열어요', 'Click a file to find it in Explorer, or a web address to open it in your browser'],
+    ['PC에 정말 있는 파일만 밑줄이 생겨요', 'Only files that really exist on this PC are underlined'],
+  ]),
+  news('1.9.93', '2026-12-25', '답을 끝까지, 읽기 좋게', 'Full Answers, Easier to Read', [
+    ['긴 답의 끝이 잘려 질문이나 남은 일이 안 보이던 것을 고쳤어요', 'Long answers are no longer cut off before the question or next steps at the end'],
+    ['굵은 글씨, 목록, 표, 코드가 별표나 막대 기호 대신 제 모양으로 보여요', 'Bold text, lists, tables and code now show properly instead of raw symbols'],
+  ]),
+  news('1.9.92', '2026-12-25', '근무 일지에 남긴 커밋이 나와요', 'Your Work Log Now Lists Commits', [
+    ['직원들이 일한 폴더에서 오늘, 어제, 최근 7일에 남긴 커밋을 저장소별로 모아 보여 줘요', 'See the commits made today, yesterday, or in the last 7 days, grouped by repository'],
+    ['📋 일지 복사에도 커밋 제목이 들어가 업무 보고에 바로 쓸 수 있어요', 'Copy Markdown includes the commit titles, ready for your status report'],
+    ['위쪽 표시줄이 물어보며 마친 직원을 결재 대기와 따로 세요', 'The top bar now counts employees who asked you something separately'],
+  ]),
+  news('1.9.91', '2026-12-25', '대화가 길어져도 그대로 두세요', 'Long Chats Take Care of Themselves', [
+    ['Claude Code가 대화를 저절로 압축하는데도 "즉시 /compact 권장"이라고 재촉하던 것을 없앴어요', 'No more "/compact now" warnings: Claude Code compacts long chats by itself'],
+    ['대화 길이 막대의 끝을 실제로 압축되는 자리에 맞췄어요', 'The chat length bar now ends where compaction really happens'],
+    ['압축한 뒤에는 언제, 얼마나 줄었는지 직원 상세에 나와요', 'After compaction, the detail panel shows when it happened and how much was saved'],
+    ['영어로 쓸 때 한글로 남아 있던 단추와 안내를 영어로 바꿨어요', 'Buttons and help that were still in Korean are now in English'],
+  ]),
   news('1.9.90', '2026-12-25', '대시보드 창 정돈과 새 소개 페이지', 'Tidier Dashboard Windows, New Intro Page', [
     ['대시보드 모드에서 상단 메뉴가 열린 창의 오른쪽 위를 덮던 것을 고쳤어요', 'Fixed: in dashboard mode the top menu covered the upper right of open windows'],
     ['소개 페이지의 글과 그림을 지금 모습으로 바꿨어요', 'The intro page now shows the app as it is today'],
@@ -11332,6 +11395,20 @@ function closeWhiteboardModal() {
 }
 
 // 전역 토스트 알림 헬퍼
+/** 아래쪽 알림 자리: 음악 막대 위, 펼친 서랍 왼쪽. 둘이 함께 뜨면 위아래로 쌓는다(작은 창은 office.css 가 위쪽에 둔다). */
+function placeToasts() {
+  const gen = $('genToast'), quest = $('questToast'), cls = document.body.classList;
+  if (cls.contains('widget-window') || cls.contains('pet-window')) return;
+  const edge = cls.contains('panel-open') && innerWidth > 600 ? DRAWER_W : 0;
+  const bar = document.querySelector('.bgm-player-bar')?.getBoundingClientRect();
+  const base = bar?.height && bar.bottom <= innerHeight ? innerHeight - bar.top + 10 : 24;
+  if (quest) { quest.style.right = `${edge + 24}px`; quest.style.bottom = `${base}px`; }
+  if (!gen) return;
+  gen.style.left = `${(innerWidth - edge) / 2}px`;
+  const beside = !quest || quest.hidden || (innerWidth - edge + gen.offsetWidth) / 2 + 8 <= quest.getBoundingClientRect().left;
+  gen.style.bottom = `${beside ? base : base + quest.offsetHeight + 8}px`;
+}
+
 let genToastTimer = null;
 function showToast(msg, icon = '⚡', durationMs = 2200) {
   if (petMode === 'island') {
@@ -11347,6 +11424,7 @@ function showToast(msg, icon = '⚡', durationMs = 2200) {
   if (genToastTimer) clearTimeout(genToastTimer);
   const cleanMsg = (icon && typeof msg === 'string' && msg.startsWith(icon)) ? msg.slice(icon.length).trim() : msg;
   setPixelContent(t, `${icon ? icon + ' ' : ''}${cleanMsg}`);
+  placeToasts();
   t.classList.add('show');
   t.onclick = () => { if (t) t.classList.remove('show'); };
   genToastTimer = setTimeout(() => {
@@ -11555,7 +11633,7 @@ function makeInboxRow(sid, kind) {
     const at = done ? s.done : s.since;
     name.textContent = displayName(s);
     meta.textContent = `${teamLabel(s.team)}${at ? ' · ' + fmtAgo(now() - at) : ''}${done && jobTime(s) ? ' · ' + jobTime(s) : ''}`;
-    text.textContent = (kind === 'ask' ? s.ask : done ? s.reply || s.prompt || s.text : s.text) || '';
+    text.textContent = (kind === 'ask' ? s.ask : done ? plainMd(s.reply) || s.prompt || s.text : s.text) || '';
 
     const c = kind === 'wait' ? null : s.changes, ft = c ? JSON.stringify(c) : '';
     files.hidden = !c;
@@ -11880,6 +11958,7 @@ function showQuestToast(ach) {
 
   toast.append(icon, body);
   toast.hidden = false;
+  placeToasts();
   toast.onclick = () => {
     toast.hidden = true;
     if (WIDGET_WINDOW) {
@@ -13094,7 +13173,7 @@ function renderShopModal() {
     top.append(icon, info);
 
     const foot = elem('div', 'shop-card-foot');
-    const price = elem('div', 'shop-price', item.price > 0 ? `🪙 ${item.price} 코인` : T('무료 (기본 제공)', 'Free (Default)'));
+    const price = elem('div', 'shop-price', item.price > 0 ? T(`🪙 ${item.price} 코인`, `🪙 ${item.price} coins`) : T('무료 (기본 제공)', 'Free (Default)'));
     const btn = elem('button', `shop-btn ${isOwned || isAdopted ? 'owned' : ''}`);
     btn.type = 'button';
 
@@ -13141,7 +13220,7 @@ function renderShopModal() {
       const treats = store.get('officeTreats', { churu: 0, catnip: 0 });
       const treatType = item.id.replace('cat_', '');
       const count = treats[treatType] || 0;
-      price.textContent = `🪙 ${item.price} 코인 (보유: ${count}개)`;
+      price.textContent = T(`🪙 ${item.price} 코인 (보유: ${count}개)`, `🪙 ${item.price} coins (you have ${count})`);
       if (count > 0) {
         setPixelContent(btn, T(`😋 급여하기 (${count}개)`, `Feed (${count})`));
         btn.disabled = false;
@@ -13829,12 +13908,12 @@ function renderPet() {
     if (useStop) {
       petFeedEl.hidden = false;
       petFeedHd.textContent = T(`💬 마지막 답 · ${fmtTime(r.reply.t)}`, `💬 Last answer · ${fmtTime(r.reply.t)}`);
-      petFeedTx.textContent = r.reply.text;
+      petFeedTx.textContent = plainMd(r.reply.text);
       petFeedTx.classList.remove('empty-hint');
     } else if (s.reply) {
       petFeedEl.hidden = false;
       petFeedHd.textContent = T(`💬 마지막 답 · ${fmtTime(s.last)}`, `💬 Last answer · ${fmtTime(s.last)}`);
-      petFeedTx.textContent = s.reply;
+      petFeedTx.textContent = plainMd(s.reply);
       petFeedTx.classList.remove('empty-hint');
     } else if (s.prompt) {
       petFeedEl.hidden = false;
@@ -14962,8 +15041,8 @@ All current session employee genders and looks will be reset.`
     tab: 'notify', title: T('PC 알림 & 효과음', 'PC Notifications & Sound'),
     items: [
       { type: 'toggle', name: T('✋ 기다릴 때 알림', '✋ Notify when waiting'), pcOnly: true,
-        desc: T('직원이 승인이나 질문을 기다리기 시작하거나 오류로 멈추면 Windows 알림을 띄웁니다. 이 창을 보고 있을 때는 띄우지 않고, 알림을 누르면 해당 직원이 바로 열립니다.',
-          "Shows a Windows notification when an employee starts waiting for an approval or an answer, or stops with an error. Not while you're looking at the window; clicking it opens that employee."),
+        desc: T('직원이 승인이나 질문을 기다리기 시작하거나 오류로 멈추면 Windows 알림을 띄웁니다. 물어보며 일을 마쳤는데 3분 동안 답이 없을 때도 알립니다. 이 창을 보고 있을 때는 띄우지 않고, 알림을 누르면 해당 직원이 바로 열립니다.',
+          "Shows a Windows notification when an employee starts waiting for an approval or an answer, or stops with an error. Also when they finish with a question and get no answer for 3 minutes. Not while you're looking at the window; clicking it opens that employee."),
         get: () => !!appSettings?.notifyWaiting, set: (v) => setAppSetting('notifyWaiting', v), enabled: appReady },
       { type: 'toggle', name: T('오래 걸린 일이 끝나면 알림', 'Notify when a long task ends'), pcOnly: true,
         desc: () => T(`${doneLabel()} 넘게 일하던 직원이 응답을 마치고 쉬기 시작하면 알립니다.`, `Notifies when an employee who worked over ${doneLabel()} finishes and starts resting.`),
@@ -15068,7 +15147,7 @@ All current session employee genders and looks will be reset.`
         options: [
           ['auto', T('자동 감지 (권장)', 'Auto-detect (Recommended)')],
           ['vscode', T('VS Code', 'VS Code')],
-          ['desktop', T('Claude 데스크톱 앱', 'Claude Desktop App')],
+          ['desktop', T('Claude 데스크톱 앱', 'Claude app')],
           ['terminal', T('기본 터미널', 'Default Terminal')],
         ],
         get: () => appSettings?.sessionTarget || 'auto',
@@ -15169,6 +15248,114 @@ function setLanguage(v) {
     location.search = p.toString();
   } else setAppSetting('language', v);
 }
+
+// ───────────────────────────── 답의 서식 ─────────────────────────────
+// Claude 의 답은 마크다운이다(실제 답의 2/3가 굵게·목록, 1/3이 표를 쓴다). 글자는 모두 textContent 로만 넣는다.
+
+/** 한 줄 안의 `코드`, **굵게**, [글](주소), 그냥 적은 주소. q: 찾는 말(표시한다). data-ref: 누르면 열 것(linkRefs). */
+function mdInline(el, text, q) {
+  const re = /`([^`]+)`|\*\*(?=\S)(.+?)\*\*|!?\[([^\]]+)\]\(((?:[^()]|\([^()]*\))+)\)|https?:\/\/[^\s<>()[\]"'`|*\u0080-\uffff]*[^\s<>()[\]"'`|*\u0080-\uffff.,;:!?]/g;
+  let i = 0;
+  for (let m; (m = re.exec(text)); i = re.lastIndex) {
+    markText(el, text.slice(i, m.index), q);
+    const x = elem(m[1] ? 'code' : m[2] ? 'b' : 'span');
+    if (m[2]) mdInline(x, m[2], q);
+    else if (m[3]) { mdInline(x, m[3], q); for (const y of x.querySelectorAll('[data-ref]')) delete y.dataset.ref; }
+    else markText(x, m[1] || m[0], q);
+    if (m[4]) x.title = m[4];
+    const ref = m[2] ? '' : m[4] || m[1] || m[0];
+    if (/^https?:\/\/|[\\/.]/.test(ref) && ref.length <= 400) x.dataset.ref = ref;
+    el.append(x);
+  }
+  markText(el, text.slice(i), q);
+}
+
+const MD_ROW = /^\s*\|.*\|\s*$/, MD_RULE = /^\s*\|(\s*:?-+:?\s*\|)+\s*$/;
+const mdCells = (line) => line.trim().slice(1, -1).replace(/\\\|/g, '\u0001').split('|').map((c) => c.replace(/\u0001/g, '|').trim());
+
+/** 답에 적힌 것 하나를 누를 수 있게 한다. 웹 주소는 브라우저로, 파일은 탐색기에서 짚어 준다. */
+function openable(x, sid) {
+  if (x.classList.contains('md-go')) return;
+  const ref = x.dataset.ref, web = /^https?:\/\//.test(ref);
+  x.classList.add('md-go');
+  x.tabIndex = 0;
+  x.setAttribute('role', 'link');
+  x.title = web ? ref : T(`탐색기에서 보기: ${ref}`, `Show in Explorer: ${ref}`);
+  const go = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (REMOTE) window.open(ref, '_blank', 'noopener,noreferrer');
+    else send({ cmd: 'open-said', id: sid, ref });
+  };
+  x.addEventListener('click', go);
+  x.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(e); });
+}
+
+/** 웹 주소는 바로, 파일은 이 PC 에 정말 있는지 앱에 물어보고 있는 것만. */
+const realRefs = new Set();   // "세션\n적힌 글"
+function linkRefs(root, sid) {
+  if (DEMO || !sid) return;
+  const ask = new Set();
+  for (const x of root.querySelectorAll('[data-ref]')) {
+    x.dataset.sid = sid;
+    if (/^https?:\/\//.test(x.dataset.ref) || realRefs.has(`${sid}\n${x.dataset.ref}`)) openable(x, sid);
+    else if (!REMOTE && host) ask.add(x.dataset.ref);
+  }
+  if (ask.size) send({ cmd: 'refs', id: sid, refs: [...ask].slice(-300) });
+}
+function onRefs(m) {
+  for (const r of m.refs) realRefs.add(`${m.id}\n${r}`);
+  for (const x of document.querySelectorAll('.md [data-ref]')) if (x.dataset.sid === m.id && realRefs.has(`${m.id}\n${x.dataset.ref}`)) openable(x, m.id);
+}
+
+/** 답을 서식대로 그린다. 같은 글이면 그대로 둔다(읽던 자리가 튀지 않게). sid: 주면 적힌 파일·주소를 누를 수 있다. */
+function setMd(el, raw, q = '', sid = '') {
+  if (el.mdRaw === raw && el.mdFind === q && el.mdSid === sid) return;
+  el.mdRaw = raw; el.mdFind = q; el.mdSid = sid;
+  el.classList.add('md');
+  const out = [], lines = raw.replace(/\r\n?/g, '\n').split('\n');
+  let text = null, item = false;   // 이어 쓰는 문단, 그것이 목록 줄인지
+  const block = (cls, line) => { const x = elem('div', cls); mdInline(x, line, q); out.push(x); text = null; return x; };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let m;
+    if (!line.trim()) { text = null; continue; }
+    if ((m = /^\s*(```+|~~~+)/.exec(line))) {
+      const code = [];
+      while (++i < lines.length && !lines[i].trim().startsWith(m[1])) code.push(lines[i]);
+      const pre = elem('pre', 'md-code');
+      markText(pre, code.join('\n'), q);
+      out.push(pre); text = null;
+    } else if (MD_ROW.test(line) && MD_RULE.test(lines[i + 1] || '')) {
+      const wrap = elem('div', 'md-table'), table = elem('table'), row = (l, tag) => {
+        const tr = elem('tr');
+        for (const c of mdCells(l)) { const x = elem(tag); mdInline(x, c, q); tr.append(x); }
+        table.append(tr);
+      };
+      row(line, 'th');
+      for (i += 2; i < lines.length && MD_ROW.test(lines[i]); i++) row(lines[i], 'td');
+      i--;
+      wrap.append(table); out.push(wrap); text = null;
+    } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push(elem('div', 'md-hr')); text = null; }
+    else if ((m = /^\s{0,3}#{1,6}\s+(.+)$/.exec(line))) block('md-h', m[1]);
+    else if ((m = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/.exec(line))) {
+      const li = elem('div', 'md-li');
+      text = elem('span'); item = true;
+      li.style.paddingLeft = `${Math.min(3, Math.floor(m[1].length / 2)) * 12}px`;
+      li.append(elem('i', '', /\d/.test(m[2]) ? m[2] : '•'), text);
+      mdInline(text, m[3], q);
+      out.push(li);
+    } else if ((m = /^\s*>\s?(.*)$/.exec(line))) block('md-q', m[1]);
+    else if (text && (!item || /^\s/.test(line))) { text.append('\n'); mdInline(text, item ? line.trim() : line, q); }
+    else { text = block('md-p', line); item = false; }
+  }
+  el.replaceChildren(...out);
+  if (sid) linkRefs(el, sid);
+}
+
+/** 서식 기호를 뺀 글 — 몇 줄만 보여 주는 곳(결재함, 도움말, 브리핑)에. */
+const plainMd = (t) => (t || '').split(/\r?\n/).filter((l) => !MD_RULE.test(l) && !/^\s*(```|~~~)/.test(l))
+  .map((l) => (MD_ROW.test(l) ? mdCells(l).join(' · ') : l.replace(/^\s{0,3}#{1,6}\s+/, '')).replace(/\*\*(?=\S)(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').replace(/!?\[([^\]]+)\]\((?:[^()]|\([^()]*\))+\)/g, '$1'))
+  .join('\n').replace(/\n{2,}/g, '\n').trim();
 
 function elem(tag, cls, text) {
   const e = document.createElement(tag);
@@ -15424,7 +15611,8 @@ const RENDER = {
         const curSec = Math.min(totalSec, Math.floor((lofiBgmState.barIndex * (curTr.barDuration || 3333)) / 1000));
         const pct = totalSec > 0 ? Math.min(100, Math.round((curSec / totalSec) * 100)) : 0;
         const barData = getTrackBar(curTr, lofiBgmState.barIndex);
-        const secName = barData && barData.secName ? barData.secName : '';
+        const secKo = barData?.secName || '';
+        const secName = T(secKo, /\(([\w &-]+)\)$/.exec(secKo)?.[1] || '');
 
         heroGenre.textContent = `${curTr.genre || 'Lo-Fi'} · ${curTr.tempo || 75} BPM`;
         heroTitle.textContent = T(curTr.name, curTr.enName);
@@ -16245,6 +16433,8 @@ function syncDrawers() {
   const open = drawerOpen();
   if (!open) drawerFolded = false;   // 닫았다가 다시 열면 펼친 채로
   document.body.classList.toggle('panel-open', open && !drawerFolded);
+  if (hudParts.length) fitHud();
+  placeToasts();
   document.body.classList.toggle('drawer-folded', open && drawerFolded);
   drawerTab.hidden = !open;
   if (!open) return;
@@ -16472,7 +16662,7 @@ canvas.addEventListener('mousemove', (e) => {
   if (note.nick) add('div', T(`세션 이름: ${s.name}`, `Session name: ${s.name}`), 'dim');
   add('div', `${st.icon} [${st.label}] — ${s.text || st.label}`);
   if (note.memo) add('div', '📝 ' + clip(note.memo.replace(/\s+/g, ' ').trim(), 90));
-  if (s.reply && s.act === 'idle') add('div', '💬 ' + clip(s.reply, 90));
+  if (s.reply && s.act === 'idle') add('div', '💬 ' + clip(plainMd(s.reply), 90));
   if (s.prompt) add('div', '📨 ' + clip(s.prompt, 90), 'dim');
   (s.interns || []).forEach((it) => add('div', `${it.icon} ${it.name}: ${it.text}`, 'dim'));   // 이름이 이미 "탐색 인턴" 꼴
   add('div', T('클릭하면 자세히 보기', 'Click for details'), 'dim');
@@ -16715,7 +16905,7 @@ function renderLookBar(s) {
   const curGender = getSessionGender(s.id);
   const isMale = curGender === 'm';
 
-  const genderBtn = elem('button', 'mini' + (isMale ? ' male' : ' female'), isMale ? '👦 남' : '👧 여');
+  const genderBtn = elem('button', 'mini' + (isMale ? ' male' : ' female'), isMale ? T('👦 남', '👦 Male') : T('👧 여', '👧 Female'));
   genderBtn.title = T(`성별: ${isMale ? '남자' : '여자'} (클릭하여 ${isMale ? '여자' : '남자'}로 전환)`, `Gender: ${isMale ? 'Male' : 'Female'} (Click to switch)`);
   genderBtn.addEventListener('click', () => {
     const nextG = isMale ? 'f' : 'm';
@@ -16829,6 +17019,73 @@ function renderFiles(s) {
   box.replaceChildren(head, ...rows);
 }
 
+// ── 🎁 건네준 파일(s.given, 최근 것부터). 아직 있는지와 작은 그림은 앱에 물어본다(PC 에서만)
+let givenSig = '', givenOpen = null;
+const givenSeen = new Map();   // "세션\n경로" → {gone, img}
+function renderGiven(s) {
+  const box = $('pGiven'), g = s.given;
+  const sig = g ? JSON.stringify([s.id, g, givenOpen === s.id]) : '';
+  if (sig === givenSig) return;
+  if (g && !REMOTE && !DEMO && !givenSig.startsWith(JSON.stringify([s.id, g]).slice(0, -1))) send({ cmd: 'given', id: s.id });
+  givenSig = sig;
+  box.hidden = !g;
+  drawGiven(s);
+}
+const givenWhen = (t) => {
+  const d = new Date(t), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return d.toDateString() === new Date(now()).toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+};
+function drawGiven(s) {
+  const box = $('pGiven'), g = s.given || [];
+  if (!g.length) return box.replaceChildren();
+  const shown = givenOpen === s.id ? g : g.slice(0, 3), out = [elem('h3', '', T(`건네준 파일 ${g.length}개`, `Files handed to you: ${g.length}`))];
+  shown.forEach((f, i) => {
+    if (i && shown[i - 1].at === f.at) { /* 한 번에 건넨 것은 설명을 한 번만 */ }
+    else {
+      const cap = elem('p', 'gv-cap');
+      if (f.cap) cap.append(elem('span', '', f.cap));
+      cap.append(elem('span', 'dim', givenWhen(f.at)));
+      out.push(cap);
+    }
+    const is = DEMO ? { img: demoGiven() } : givenSeen.get(`${s.id}\n${f.path}`) || {}, can = !REMOTE && !DEMO && !is.gone;
+    const row = elem(can ? 'button' : 'div', 'pf-row gv-row');
+    if (is.img) { const im = elem('img', 'gv-img'); im.src = is.img; im.alt = ''; row.append(im); }
+    const nm = elem('span', 'pf-nm', baseName(f.path));
+    if (is.gone) nm.append(elem('span', 'gv-gone', T('지금은 없는 파일', 'no longer there')));
+    row.append(nm);
+    if (can) {
+      row.title = T('탐색기에서 보기', 'Show in Explorer');
+      row.addEventListener('click', () => send({ cmd: 'show-given', id: s.id, path: f.path }));
+    }
+    out.push(row);
+  });
+  if (shown.length < g.length) {
+    const more = elem('button', 'mini', T(`나머지 ${g.length - shown.length}개 보기`, `Show ${g.length - shown.length} more`));
+    more.addEventListener('click', () => { givenOpen = s.id; renderGiven(s); });
+    out.push(more);
+  }
+  box.replaceChildren(...out);
+}
+function onGiven(m) {
+  for (const f of m.files) givenSeen.set(`${m.id}\n${f.path}`, f);
+  const s = data?.sessions?.find((x) => x.id === m.id);
+  if (s && givenSig.startsWith(JSON.stringify([m.id]).slice(0, -1))) drawGiven(s);
+}
+let demoGivenImg = '';
+/** 견본에서 보여 줄 그림: 버튼 색을 맞추기 전과 뒤. */
+function demoGiven() {
+  if (demoGivenImg) return demoGivenImg;
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = 560; c.height = 220;
+  [['#e8894a', '#4fa36a'], ['#4a7de8', '#4a7de8']].forEach((cs, i) => {
+    const l = 10 + i * 275;
+    x.fillStyle = '#f3f1ec'; x.fillRect(l, 10, 265, 200);
+    x.fillStyle = '#cfcabf'; x.fillRect(l + 20, 30, 150, 14); x.fillRect(l + 20, 56, 225, 8); x.fillRect(l + 20, 72, 190, 8);
+    cs.forEach((v, k) => { x.fillStyle = v; x.fillRect(l + 20 + k * 116, 140, 106, 40); x.fillStyle = '#fff'; x.fillRect(l + 48 + k * 116, 156, 50, 8); });
+  });
+  return (demoGivenImg = c.toDataURL());
+}
+
 function listItem(icon, text, time) {
   const li = document.createElement('li');
   if (time) { const t = document.createElement('span'); t.className = 't'; t.textContent = time; li.append(t); }
@@ -16863,10 +17120,11 @@ function fmtUsd(v) {
   return '$' + v.toFixed(1);
 }
 
-// 대화 문맥이 "다 찼다"의 기준 — Claude Code 가 대화를 저절로 압축하는 크기.
-// 100만 모델(Fable 전부, Opus 4.7·Sonnet 5·Haiku 5.5 부터)은 기본이 40만이고(실제 압축은 약 36.7만), 나머지는 20만.
+// 대화가 저절로 압축되는 길이. Claude Code 는 창이 꽉 차기 조금 전(약 3.3만 토큰 남았을 때)에 스스로 압축한다 —
+// 실제 기록의 압축 139번: 창 40만은 36만~38만, 100만은 약 97만에서. 그래서 사람에게 /compact 를 시키지 않는다.
+// 100만 모델(Fable 전부, Opus 4.7·Sonnet 5·Haiku 5.5 부터)은 기본 창이 40만이고, 나머지는 20만.
 // 기록 파일에는 설정값이 없어, 기준을 이미 넘었으면 사용자가 창을 늘린 것으로 보고 100만으로 잡는다.
-const CTX_SMALL = 200000, CTX_LARGE = 400000, CTX_FULL = 1000000;
+const CTX_SMALL = 200000, CTX_LARGE = 400000, CTX_FULL = 1000000, CTX_ROOM = 33000;
 const CTX_LARGE_FROM = { fable: 0, opus: 407, sonnet: 500, haiku: 505 };   // 계열별 첫 버전(주*100+부)
 const ctxBaseOf = new Map();
 function ctxLimit(s) {
@@ -16877,17 +17135,18 @@ function ctxLimit(s) {
     base = m && Number(m[2]) * 100 + Number(m[3] || 0) >= (CTX_LARGE_FROM[m[1]] ?? 500) ? CTX_LARGE : CTX_SMALL;
     ctxBaseOf.set(model, base);
   }
-  return (s?.ctx || 0) > base ? CTX_FULL : base;
+  return ((s?.ctx || 0) > base ? CTX_FULL : base) - CTX_ROOM;
 }
-const fmtLimit = (n) => (n >= 1e6 ? '1M' : fmtTok(n));
+const ctxPctOf = (s) => Math.min(100, Math.round(((s?.ctx || 0) / ctxLimit(s)) * 100));
+const CTX_SOON = 80;   // % — 여기부터 "곧 저절로 압축"
 
 function makeCtxBox(ctx, limit) {
   if (!ctx || ctx <= 0) return null;
   const pct = Math.min(100, Math.round((ctx / limit) * 100));
   const wrap = elem('div', 'ctx-wrap');
-  const warnHint = pct >= 80 ? T(' · /compact 권장', ' · /compact recommended') : '';
-  wrap.append(elem('div', '', T(`📐 대화 문맥 ${fmtTok(ctx)} / ${fmtLimit(limit)} (${pct}%)${warnHint}`, `📐 Context ${fmtTok(ctx)} / ${fmtLimit(limit)} (${pct}%)${warnHint}`)));
-  const bar = elem('div', 'ctx-bar' + (pct >= 80 ? ' high' : pct >= 60 ? ' warn' : ''));
+  const soon = pct >= CTX_SOON ? T(' · 곧 저절로 압축', ' · compacts itself soon') : '';
+  wrap.append(elem('div', '', T(`📐 대화 길이 ${fmtTok(ctx)} / ${fmtTok(limit)} (${pct}%)${soon}`, `📐 Context ${fmtTok(ctx)} / ${fmtTok(limit)} (${pct}%)${soon}`)));
+  const bar = elem('div', 'ctx-bar' + (pct >= CTX_SOON ? ' warn' : ''));
   const fill = elem('i');
   fill.style.width = `${pct}%`;
   bar.append(fill);
@@ -16895,7 +17154,7 @@ function makeCtxBox(ctx, limit) {
   return wrap;
 }
 
-// 📊 대화 기억량 (Context Window) 게이지 렌더링
+// 📊 대화 길이 게이지 — 끝은 저절로 압축되는 자리
 function renderContextMeter(s) {
   const el = $('pCtxMeter');
   if (!el) return;
@@ -16906,55 +17165,32 @@ function renderContextMeter(s) {
   el.hidden = false;
   el.replaceChildren();
 
-  const tokens = s.ctx || 0;
-  const limit = ctxLimit(s);
-  const pct = Math.min(100, Math.round((tokens / limit) * 100));
-  const remain = Math.max(0, limit - tokens);
-
-  let level = 'ok';
-  let badgeText = T('✨ 쾌적한 상태', '✨ Optimal');
-  let isWarning = false;
-
-  if (pct >= 90) {
-    level = 'danger';
-    badgeText = T('🚨 뇌 용량 포화! 즉시 /compact 권장', '🚨 Context Full! /compact now');
-    isWarning = true;
-  } else if (pct >= 80) {
-    level = 'warn';
-    badgeText = T('⚠️ /compact 권장', '⚠️ /compact recommended');
-    isWarning = true;
-  } else if (pct >= 60) {
-    level = 'mid';
-    badgeText = T('💡 대화 누적 중', '💡 Growing context');
-  }
-
+  const tokens = s.ctx, limit = ctxLimit(s), pct = ctxPctOf(s), soon = pct >= CTX_SOON;
   const head = elem('div', 'ctx-meter-head');
-  const title = elem('span', 'ctx-meter-title', T('🧠 대화 기억량 (Context Window)', '🧠 Context Window'));
-  const val = elem('span', 'ctx-meter-val', `${fmtTok(tokens)} / ${fmtLimit(limit)} (${pct}%)`);
-  head.append(title, val);
+  head.append(elem('span', 'ctx-meter-title', T('🧠 대화 길이', '🧠 Chat length')), elem('span', 'ctx-meter-val', `${fmtTok(tokens)} / ${fmtTok(limit)} (${pct}%)`));
 
   const track = elem('div', 'ctx-meter-track');
-  const fill = elem('div', `ctx-meter-fill ctx-${level}`);
+  const fill = elem('div', `ctx-meter-fill ctx-${soon ? 'soon' : 'ok'}`);
   fill.style.width = `${Math.max(4, pct)}%`;
   track.append(fill);
+  el.append(head, track);
 
-  const sub = elem('div', 'ctx-meter-sub');
-  const remainSpan = elem('span', 'ctx-meter-remain', T(`남은 기억: ${fmtTok(remain)} (${100 - pct}%)`, `Remaining: ${fmtTok(remain)} (${100 - pct}%)`));
-  const badge = elem('span', `ctx-meter-badge ctx-badge-${level}`, badgeText);
-
-  if (isWarning) {
-    badge.title = T('클릭하여 /compact 명령어를 클립보드에 복사합니다', 'Click to copy /compact to clipboard');
-    badge.addEventListener('click', () => {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText('/compact').then(() => {
-          showToast(T('/compact 명령어가 복사되었습니다!', 'Copied /compact to clipboard!'), '📋');
-        }).catch(() => {});
-      }
+  if (soon) {
+    const row = elem('div', 'ctx-meter-sub');
+    const early = elem('button', 'ctx-early', T('/compact 복사', 'Copy /compact'));
+    early.type = 'button';
+    early.title = T('기다리지 않고 지금 압축하려면 터미널에 붙여넣으세요', 'To compact now instead of waiting, paste it in the terminal');
+    early.addEventListener('click', () => {
+      navigator.clipboard?.writeText('/compact').then(() => showToast(T('/compact 를 복사했어요', 'Copied /compact'), '📋')).catch(() => {});
     });
+    row.append(elem('span', '', T('곧 저절로 압축해요', 'Compacts itself soon')));
+    if (!REMOTE) row.append(early);
+    el.append(row);
   }
-  sub.append(remainSpan, badge);
-
-  el.append(head, track, sub);
+  const p = s.packed;
+  if (p) el.append(elem('div', 'ctx-packed', p.auto
+    ? T(`📦 ${agoMin(p.at)} 저절로 압축 · ${fmtTok(p.from)} → ${fmtTok(p.to)}`, `📦 Compacted itself ${agoMin(p.at)} · ${fmtTok(p.from)} → ${fmtTok(p.to)}`)
+    : T(`📦 ${agoMin(p.at)} 압축 · ${fmtTok(p.from)} → ${fmtTok(p.to)}`, `📦 Compacted ${agoMin(p.at)} · ${fmtTok(p.from)} → ${fmtTok(p.to)}`)));
 }
 
 function todayLines(t, s) {
@@ -16978,6 +17214,17 @@ function todayLines(t, s) {
   return lines;
 }
 
+/** 고른 기간에 남긴 커밋을 저장소별로(커밋이 많은 곳부터). */
+function commitGroups() {
+  const from = new Date(), to = new Date();
+  from.setHours(0, 0, 0, 0); to.setHours(24, 0, 0, 0);
+  if (reportRange === 'yesterday') { from.setDate(from.getDate() - 1); to.setDate(to.getDate() - 1); }
+  if (reportRange === 'week') from.setDate(from.getDate() - 6);
+  const by = new Map();
+  for (const c of data.commits || []) if (c.at >= from.getTime() && c.at < to.getTime()) by.set(c.repo, [...(by.get(c.repo) || []), c]);
+  return [...by].sort((a, b) => b[1].length - a[1].length);
+}
+
 function renderReport() {
   const getStat = (s) => (reportRange === 'yesterday' ? s.yesterday : reportRange === 'week' ? (s.week || s.today) : s.today);
   const rows = data.sessions.filter((s) => getStat(s)).sort((a, b) => getStat(b).work - getStat(a).work);
@@ -16999,6 +17246,7 @@ function renderReport() {
 
   const totalCost = fmtCost({ cost: rows.some((s) => getStat(s).cost != null) ? sum((t) => t.cost || 0) : null });
   const totalSaved = sum((t) => t.saved || 0);
+  const commits = commitGroups(), commitCount = commits.reduce((n, [, l]) => n + l.length, 0);
 
   const copyBtn = elem('button', 'btn-copy-md', T('📋 일지 복사', '📋 Copy Markdown'));
   copyBtn.title = T('근무 일지를 마크다운 형식으로 클립보드에 복사합니다', 'Copy work log as Markdown to clipboard');
@@ -17009,6 +17257,8 @@ function renderReport() {
     md += `- **${T('지시', 'Prompts')}**: ${sum((t) => t.prompts)}` + T('번\n', '\n');
     md += `- **${T('토큰 (입력+출력)', 'Tokens (in+out)')}**: ${fmtTok(sum((t) => tokIn(t) + t.out))} (${T('입력', 'in')} ${fmtTok(sum((t) => tokIn(t)))}, ${T('출력', 'out')} ${fmtTok(sum((t) => t.out))})\n`;
     md += `- **${T('API 환산 비용', 'Est. API cost')}**: ${totalCost}` + (totalSaved >= 0.01 ? ` (${T('캐시 절약', 'saved')} ${fmtUsd(totalSaved)})\n` : '\n');
+    if (commitCount) md += `\n### 📦 ${T('남긴 커밋', 'Commits')} (${commitCount})\n`;
+    for (const [repo, list] of commits) md += `- **${repo}**\n${list.map((c) => `  - ${c.title}\n`).join('')}`;
     md += `\n### 👥 ${T('직원별 근무 내역', 'Employee Details')}\n`;
     for (const s of rows) {
       const t = getStat(s);
@@ -17046,6 +17296,22 @@ function renderReport() {
     tot.append(box);
   }
 
+  const made = commitCount ? elem('div', 'rmade') : null;
+  if (made) {
+    made.title = T('이 PC에서 만든 커밋이에요(받아 온 것과 합치기는 빼요)', 'Commits made on this PC (pulled commits and merges are left out)');
+    made.append(elem('h3', '', T(`📦 남긴 커밋 ${commitCount}개`, `📦 ${commitCount} ${commitCount === 1 ? 'commit' : 'commits'}`)));
+    for (const [repo, list] of commits) {
+      made.append(elem('div', 'rrepo', list.length > 1 ? `${repo} · ${list.length}` : repo));
+      for (const c of list) {
+        const when = new Date(c.at), line = elem('div', 'rcommit');
+        const day = `${when.getMonth() + 1}/${when.getDate()}`, time = `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+        line.append(elem('span', 'dim', reportRange === 'week' ? day : time), elem('span', '', c.title));
+        line.title = `${day} ${time}`;
+        made.append(line);
+      }
+    }
+  }
+
   const list = rows.map((s) => {
     const t = getStat(s);
     const row = elem('div', 'rrow rday');
@@ -17055,7 +17321,7 @@ function renderReport() {
     fill.style.width = `${Math.round((t.work / maxWork) * 100)}%`;
     bar.append(fill);
     const tools = (t.tools || []).slice(0, 3).map((x) => `${x.n} ${x.c}`).join(' · ');
-    const ctxPct = s.ctx ? ` · ${T('문맥', 'ctx')} ${Math.min(100, Math.round((s.ctx / ctxLimit(s)) * 100))}%` : '';
+    const ctxPct = s.ctx ? ` · ${T('문맥', 'ctx')} ${ctxPctOf(s)}%` : '';
     row.append(h, bar, elem('div', 'rd', T(`지시 ${t.prompts}번 · 토큰 ${fmtTok(tokIn(t))}/${fmtTok(t.out)}${ctxPct}`,
       `${t.prompts} prompts · tokens ${fmtTok(tokIn(t))}/${fmtTok(t.out)}${ctxPct}`) + (tools ? ' · ' + tools : '')));
     row.title = T('누르면 이 직원 보기', 'Click to view this employee');
@@ -17077,7 +17343,7 @@ function renderReport() {
   acBanner.style.fontSize = '12px';
   acBanner.addEventListener('click', () => openAchieveModal());
 
-  $('pReport').replaceChildren(...head, acBanner, tot, ...(list.length ? list : [elem('div', 'dim', emptyMsg)]),
+  $('pReport').replaceChildren(...head, acBanner, tot, ...(made ? [made] : []), ...(list.length ? list : [elem('div', 'dim', emptyMsg)]),
     elem('p', 'rnote', T('일한 시간: 지시를 받은 뒤 답을 마칠 때까지(승인 대기·명령 실행 포함, 30분 넘게 조용한 틈 제외). 비용은 같은 일을 API로 했을 때의 어림값(2026년 12월 공식 가격)으로, 구독 요금과는 다릅니다. 가격을 모르는 직원(외부 AI 등)은 —로 두고 합계에서 뺍니다.',
       'Work time: from receiving a prompt until the answer finishes (approval waits and running commands included, quiet gaps over 30 min excluded). Cost estimates the same work on the API (official prices, December 2026), not your subscription. Employees without a known price, such as external AI, show — and are left out.')));
 }
@@ -17209,8 +17475,7 @@ function renderPanel() {
     const showFallbackReply = $('pRemote').hidden && !!s.reply;
     $('pReplyWrap').hidden = !showFallbackReply;
     if (showFallbackReply) {
-      const formatted = (s.reply || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-      if ($('pReply').textContent !== formatted) $('pReply').textContent = formatted;
+      setMd($('pReply'), s.reply, '', s.id);
     }
   }
 
@@ -17246,6 +17511,7 @@ function renderPanel() {
   $('pInternsWrap').hidden = interns.length === 0;
   $('pInterns').replaceChildren(...interns.map((it) => listItem(it.icon, `${it.name}${it.desc ? ' · ' + it.desc : ''} — ${it.text}`)));
   renderFiles(s);
+  renderGiven(s);
   $('pLog').replaceChildren(...(s.recent || []).map((r) => listItem(r.icon, r.text, fmtTime(r.t))));
   $('pId').textContent = T(`세션 ID ${s.id}`, `Session ID ${s.id}`);
 }
@@ -17530,8 +17796,7 @@ function renderRemote(s) {
   $('rReplyWrap').hidden = !replyObj;
   if (replyObj) {
     $('rReplyHead').textContent = T(`💬 마지막 답 · ${fmtTime(replyObj.t)}`, `💬 Last answer · ${fmtTime(replyObj.t)}`);
-    const formatted = (replyObj.text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    if ($('rReply').textContent !== formatted) $('rReply').textContent = formatted;   // 같으면 그대로(읽던 위치가 튀지 않게)
+    setMd($('rReply'), replyObj.text || '', '', s.id);
   }
 }
 
@@ -18082,9 +18347,10 @@ function markText(el, text, q) {
   el.append(text.slice(i));
 }
 
-function bubble(r, q, cls = '') {
+function bubble(r, q, cls = '') {   // 적힌 파일·주소는 renderChat 이 한꺼번에 잇는다(linkRefs)
   const el = elem('div', `cm ${r.who === 'ai' ? 'ai' : 'me'}${cls}`), body = elem('div', 'cm-body');
-  markText(body, r.text, q);
+  if (r.who === 'ai') setMd(body, r.text, q);
+  else markText(body, r.text, q);
   el.append(body, elem('span', 'cm-t', (r.who === 'phone' ? '📱 ' : '') + (r.t ? fmtTime(r.t).slice(0, 5) : '')));
   return el;
 }
@@ -18124,6 +18390,7 @@ function renderChat(s) {
       els.push(el);
     }
     chatListEl.replaceChildren(...els);
+    linkRefs(chatListEl, s.id);
     if (atEnd) chatListEl.scrollTop = chatListEl.scrollHeight;
   }
 
@@ -18571,6 +18838,8 @@ function startDemo() {
       now: t, streak: { count: 4, best: 11, last: getTodayDateStr() },
       habits: [T('다음 작업 진행해줘', 'Go on to the next task'), T('테스트 돌려줘', 'Run the tests'), T('커밋하고 푸시해줘', 'Commit and push')],
       hooks: { state: 'on', last: t - 30000 },
+      commits: [[12, 'web-shop', T('장바구니에 같은 상품을 담으면 수량이 틀리던 것 고침', 'Fix the quantity when the same item is added twice')], [95, 'api-server', T('결제 실패 재시도를 세 번으로', 'Retry failed payments three times')],
+        [170, 'web-shop', T('버튼 색을 하나로 맞춤', 'Use one button color everywhere')], [1500, 'mobile-app', T('두 손가락 확대를 매끄럽게', 'Smoother pinch zoom')]].map(([m, repo, title]) => ({ at: t - m * 60000, repo, title })),
       sessions: people.map((p, i) => {
         const pin = { 'demo-c2': ['away', '🚪', T('퇴근', 'Gone home')], 'demo-a2': script[11], 'demo-b1': script[7], 'demo-b2': script[6], 'demo-c1': script[11] }[p.id];
         const [act, icon, text] = pin || script[(step + i * 2) % script.length];
@@ -18590,7 +18859,9 @@ function startDemo() {
           last: t - 1500,
           started: base - (people.length - i) * 600000,
           prompt: JOBS[p.id],
-          reply: T('장바구니 수량 계산과 결제 재시도 로직을 점검하고 단위 테스트 12개를 통과했습니다.', 'Checked the cart quantity and payment retry logic; all 12 unit tests pass.'),
+          reply: p.id === 'demo-a2' ? T('버튼 색을 하나로 맞췄습니다.\n\n**바뀐 것**\n1. **장바구니**: `CartView.css`의 주황색을 없앴습니다.\n2. **결제**: 누르는 동안의 색도 맞췄습니다.\n\n| 화면 | 전 | 후 |\n|---|---|---|\n| 장바구니 | 주황 | 파랑 |\n| 결제 | 초록 | 파랑 |\n\n**확인하지 못한 것**\n- 어두운 화면에서는 보지 못했습니다.',
+            'The buttons now share one color.\n\n**What changed**\n1. **Cart**: removed the orange in `CartView.css`.\n2. **Checkout**: the pressed color matches too.\n\n| Screen | Before | After |\n|---|---|---|\n| Cart | Orange | Blue |\n| Checkout | Green | Blue |\n\n**Not checked**\n- Dark mode.')
+            : T('장바구니 수량 계산과 결제 재시도 로직을 점검하고 단위 테스트 12개를 통과했습니다.', 'Checked the cart quantity and payment retry logic; all 12 unit tests pass.'),
           thinking: p.id === 'demo-a1' ? T('결제 실패 재시도 정책을 분석 중입니다. PaymentClient에서 네트워크 예외를 잡아서 재시도 큐에 넣고 지수 백오프(exponential backoff)를 적용할 예정입니다.',
             'Analyzing payment retry policy. Catching network exceptions in PaymentClient, placing them in retry queue, and applying exponential backoff.') : null,
           todos: p.id === 'demo-a1' ? [
@@ -18612,7 +18883,9 @@ function startDemo() {
             { path: 'C:\\Projects\\' + p.team.replace('/', '\\') + '\\src\\Payment\\PaymentClient.cs', add: 7, del: 5 },
             { path: 'C:\\Projects\\' + p.team.replace('/', '\\') + '\\tests\\CartServiceTests.cs', add: 38, del: 0, new: true },
           ] } : undefined,
-          ctx: p.id === 'demo-c2' ? null : (p.id === 'demo-a1' ? 344000 : p.id === 'demo-b1' ? 376000 : 94000),
+          given: p.id === 'demo-a2' ? [{ at: t - 50000, path: 'C:\\Projects\\acme\\web-shop\\shots\\buttons.png', cap: T('버튼 색을 맞추기 전과 뒤', 'Buttons before and after') }] : undefined,
+          ctx: p.id === 'demo-c2' ? null : (p.id === 'demo-a1' ? 344000 : p.id === 'demo-b1' ? 352000 : 94000),
+          packed: p.id === 'demo-b2' ? { at: t - 12 * 60000, auto: true, from: 367600, to: 48800 } : undefined,
           recent: [
             { t: t - 4000, icon, text },
             { t: t - 9000, icon: '📄', text: T('Program.cs 읽는 중', 'Reading Program.cs') },
@@ -18651,7 +18924,7 @@ function startDemo() {
       kind: 'tool',
       text: T('코드 수정 승인 요청', 'Code Edit Approval'),
       detail: 'CartService.cs',
-      diff: `--- a/CartService.cs\n+++ b/CartService.cs\n@@ -24,4 +24,7 @@\n-    public decimal GetTotal() => 0;\n+    public decimal GetTotal() {\n+        // 합계 및 할인율 계산 적용\n+        return Items.Sum(i => i.Price * i.Qty);\n+    }`,
+      diff: `--- a/CartService.cs\n+++ b/CartService.cs\n@@ -24,4 +24,7 @@\n-    public decimal GetTotal() => 0;\n+    public decimal GetTotal() {\n+        // ${T('합계 및 할인율 계산 적용', 'Apply totals and discounts')}\n+        return Items.Sum(i => i.Price * i.Qty);\n+    }`,
       t: base - 40000
     }] },
     'demo-b3': { listen: false, asks: [{ id: 'demo-q1', kind: 'question', text: T('질문에 답해주세요!', 'Got a question!'),
@@ -18735,6 +19008,8 @@ if (REMOTE) {
     else if (m?.type === 'folder') onFolder(m.path);
     else if (m?.type === 'new-chat') onNewChat(m);
     else if (m?.type === 'found') onFound(m);
+    else if (m?.type === 'refs') onRefs(m);
+    else if (m?.type === 'given') onGiven(m);
     else if (m?.type === 'night') onNight(m);
     else if (m?.type === 'year') onYear(m);
     else if (m?.type === 'around') onAround(m);

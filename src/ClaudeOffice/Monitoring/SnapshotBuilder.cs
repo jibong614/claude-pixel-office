@@ -6,7 +6,8 @@ using System.Text.Json.Serialization;
 namespace ClaudeOffice.Monitoring;
 
 // 화면(office.js)으로 보내는 모양. 시각은 모두 Unix 밀리초.
-internal sealed record SnapshotDto(long Now, HooksDto? Hooks, List<EmployeeDto> Sessions, StreakDto? Streak = null, IReadOnlyList<string>? Habits = null);
+internal sealed record SnapshotDto(long Now, HooksDto? Hooks, List<EmployeeDto> Sessions, StreakDto? Streak = null, IReadOnlyList<string>? Habits = null,
+    IReadOnlyList<CommitDto>? Commits = null);
 
 /// <summary>훅 연결 상태. State: on(설치됨·수신 중) / off(설치 안 됨) / error(설치됐지만 수신 못 함). Last: 마지막 수신 시각.</summary>
 internal sealed record HooksDto(string State, string? Error, long Last);
@@ -45,7 +46,12 @@ internal sealed record EmployeeDto(
     string? Ask = null,           // 마친 답이 나에게 묻는 말로 끝났으면 그 문장(done 이 있을 때만)
     int? Back = null,             // 답은 마쳤고 뒤에서 도는 일을 기다리는 중 — 그 일의 수
     long? Asked = null,           // 이번 지시를 받은 시각(같은 지시인지 가린다)
-    long? Job = null);            // 이번 지시에 걸린 시간의 시작점(쉰 시간은 빠져 있다). 마쳤으면 done 까지, 일하는 중이면 지금까지
+    long? Job = null,             // 이번 지시에 걸린 시간의 시작점(쉰 시간은 빠져 있다). 마쳤으면 done 까지, 일하는 중이면 지금까지
+    PackedDto? Packed = null,
+    List<GivenDto>? Given = null);    // 마지막 대화 압축
+
+internal sealed record GivenDto(long At, string Path, string? Cap);   // 건네준 파일
+internal sealed record PackedDto(long At, bool Auto, long From, long To);
 
 internal sealed record ChangesDto(int Count, int Add, int Del, List<FileDto> Files);
 internal sealed record FileDto(string Path, int? Add, int? Del, bool? New);   // 지금까지 쌓은 것(장부에 아직 없으면 없음)
@@ -72,6 +78,8 @@ internal static class SnapshotBuilder
     private static readonly TimeSpan EditPendingAsWaiting = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan InternLinger = TimeSpan.FromSeconds(20);   // 일 끝낸 인턴이 남아 있는 시간
     private const int RecentToSend = 15;
+    /// <summary>마지막 답의 글자 수. 질문과 남은 일은 끝에 적히므로 넉넉히(실제 답 1,011개 중 가장 긴 것이 3,764자).</summary>
+    public const int ReplyMax = 5000;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -84,8 +92,9 @@ internal static class SnapshotBuilder
     /// <param name="hooks">훅 연결 상태. null이면 훅을 쓰지 않는 실행.</param>
     /// <param name="ledger">직원별 누적과 연속 출근을 주는 장부.</param>
     /// <param name="habits">되풀이해 친 짧은 지시(많이 친 순서).</param>
+    /// <param name="commits">최근 7일에 남긴 커밋(새것부터).</param>
     public static string Build(IEnumerable<TranscriptState> states, DateTime now, TimeSpan window, HooksDto? hooks = null,
-        YearLedger? ledger = null, IReadOnlyList<string>? habits = null)
+        YearLedger? ledger = null, IReadOnlyList<string>? habits = null, IReadOnlyList<CommitDto>? commits = null)
     {
         var all = states.ToList();
         var interns = all.Where(s => s.ParentId != null && s.Seen)
@@ -101,7 +110,7 @@ internal static class SnapshotBuilder
         var copied = ClaimCopied(shown);
         var sessions = shown.Select(s => ToDto(s, interns[s.Id], [s.Today, .. copied[s.Id]], now, hooksOn) with { Career = ledger?.Careers.GetValueOrDefault(s.Id) }).ToList();
 
-        return JsonSerializer.Serialize(new SnapshotDto(Ms(now), hooks, sessions, ledger?.Streak, habits), JsonOptions);
+        return JsonSerializer.Serialize(new SnapshotDto(Ms(now), hooks, sessions, ledger?.Streak, habits, commits), JsonOptions);
     }
 
     /// <summary>
@@ -162,7 +171,7 @@ internal static class SnapshotBuilder
             Last: Ms(s.LastActivityUtc),
             Started: Ms(s.StartedUtc),
             Prompt: s.LastPrompt != null ? ToolCatalog.Clip(TranscriptParser.RedactSecrets(s.LastPrompt)!, 300) : null,
-            Reply: s.LastReply != null ? ToolCatalog.ClipMultiline(TranscriptParser.RedactSecrets(s.LastReply)!, 1200) : null,
+            Reply: s.LastReply != null ? ToolCatalog.ClipMultiline(TranscriptParser.RedactSecrets(s.LastReply)!, ReplyMax) : null,
             Ctx: s.Today.LastContextTokens > 0 ? s.Today.LastContextTokens : null,
             Recent: s.Recent.AsEnumerable().Reverse().Take(RecentToSend)
                      .Select(x => new LogDto(Ms(x.Utc), x.Icon, TranscriptParser.RedactSecrets(x.Text) ?? x.Text)).ToList(),
@@ -180,7 +189,9 @@ internal static class SnapshotBuilder
             Ask: back is null && s.DoneUtc != default && s.EndedUtc < s.DoneUtc ? TranscriptParser.RedactSecrets(s.Ask) : null,
             Back: back?.Count,
             Asked: s.JobUtc != default ? Ms(s.PromptUtc) : null,
-            Job: s.JobUtc != default ? Ms(s.JobUtc) : null);
+            Job: s.JobUtc != default ? Ms(s.JobUtc) : null,
+            Packed: s.Packed is { } p ? new PackedDto(Ms(p.Utc), p.Auto, p.From, p.To) : null,
+            Given: s.Given.Length > 0 ? s.Given.Select(g => new GivenDto(Ms(g.Utc), g.Path, TranscriptParser.RedactSecrets(g.Caption))).ToList() : null);
     }
 
     // 뒤에서 도는 일을 어디까지 "남은 일"로 볼지. 켜 둔 서버는 끝나지 않으므로 오래됐거나 그 뒤로 일을 많이 했으면 기다리지 않는다

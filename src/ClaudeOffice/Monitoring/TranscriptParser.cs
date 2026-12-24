@@ -137,6 +137,7 @@ internal static partial class TranscriptParser
                     s.ResolvedUtc[p.Name] = ts;
                     if (Bool(b, "is_error"))
                     {
+                        if (p.Name == "SendUserFile") s.Given = [.. s.Given.Where(g => g.Tool != id)];
                         var body = TextOf(b, "content") ?? "";
                         var phone = body.Contains("(Claude Office 원격)", StringComparison.Ordinal) || body.Contains("(Claude Office remote)", StringComparison.Ordinal);
                         var rejected = phone
@@ -292,7 +293,7 @@ internal static partial class TranscriptParser
                         if (Str(b, "text") is { } ansTxt && !string.IsNullOrWhiteSpace(ansTxt))
                         {
                             s.SetBase(Activity.Talking, "💬", L.T("답변 쓰는 중", "Writing an answer"), ts);
-                            s.LastReply = ToolCatalog.ClipMultiline(ansTxt.Trim(), 1200);
+                            s.LastReply = ToolCatalog.ClipMultiline(ansTxt.Trim(), SnapshotBuilder.ReplyMax);
                             s.Ask = AskOf(ansTxt);
                             CheckSecret(s, ansTxt);
                         }
@@ -324,6 +325,7 @@ internal static partial class TranscriptParser
                                     (s.Todos, s.FromPlan, s.PlanOld) = (list, false, false);
                             }
                         }
+                        if (name == "SendUserFile") s.NoteGiven(input, id, s.Cwd, ts);
                         if (name is "TaskStop" or "KillShell" && (Str(input, "task_id") ?? Str(input, "shell_id")) is { } stopped) s.Back.Remove(stopped);
                         var (act, icon) = ToolCatalog.Classify(name);
                         var text = ToolCatalog.Describe(name, input);
@@ -362,7 +364,7 @@ internal static partial class TranscriptParser
             if (mid is null || mid != s.LastCompletedMessageId)
             {
                 s.LastCompletedMessageId = mid;
-                var summary = !string.IsNullOrWhiteSpace(s.LastReply) ? " — " + ToolCatalog.Clip(s.LastReply, 60) : "";
+                var summary = !string.IsNullOrWhiteSpace(s.LastReply) ? " — " + ToolCatalog.Clip(AskMarks().Replace(s.LastReply, ""), 60) : "";
                 s.Log(ts, "✅", L.T("응답 완료", "Reply finished") + summary);
             }
         }
@@ -507,6 +509,7 @@ internal static partial class TranscriptParser
         if (Str(r, "subtype") == "compact_boundary")
         {
             if (ts > s.LastEventUtc) s.LastEventUtc = ts;
+            s.NotePacked(r, ts);
             s.Log(ts, "📦", L.T("대화 압축", "Conversation compacted"));
         }
     }

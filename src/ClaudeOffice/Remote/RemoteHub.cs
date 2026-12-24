@@ -31,7 +31,7 @@ internal sealed class RemoteHub
     public const int MaxHandOff = 6000;   // 일 넘기기(PC 에서만)
     public const int MaxQueued = 5;       // 직원마다 맡아 둘 지시 수
     public const int MaxText = 1000;   // 지시·거절 이유 글자 수(데이터베이스 규칙의 암호문 크기 안)
-    private const int MaxReply = 3000;
+    private const int MaxReply = Monitoring.SnapshotBuilder.ReplyMax;
     private const long LogMaxBytes = 1024 * 1024;
     private static readonly TimeSpan MsgMaxAge = TimeSpan.FromMinutes(10);   // 이보다 오래된(또는 시계가 이만큼 앞선) 지시는 버린다
 

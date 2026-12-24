@@ -173,8 +173,10 @@ internal sealed class DayStats
                         var r = doc.RootElement;
                         if (r.ValueKind != JsonValueKind.Object || TranscriptParser.Time(r) is not { } ts) continue;
                         var type = TranscriptParser.Between(r) != null ? "user" : Str(r, "type");
+                        if (type == "system" && Str(r, "subtype") == "compact_boundary") s.NotePacked(r, ts);
                         if (type is not ("user" or "assistant")) continue;
                         s.Count(r, type, ts);
+                        if (type == "assistant") s.NoteGivenIn(r, ts);
                     }
                     catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
                 }

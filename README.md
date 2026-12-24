@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/jibong614/claude-pixel-office?color=7c3aed&label=Release)](https://github.com/jibong614/claude-pixel-office/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4)](https://github.com/jibong614/claude-pixel-office)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)](https://dotnet.microsoft.com/download/dotnet/8.0)
-[![Tests](https://img.shields.io/badge/Tests-245%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
+[![Tests](https://img.shields.io/badge/Tests-277%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
 [![License](https://img.shields.io/github/license/jibong614/claude-pixel-office?color=green)](LICENSE)
 
 **Claude Code뿐만 아니라 Google Antigravity, Cursor, Windsurf, ChatGPT 등 다양한 AI 코딩 어시스턴트가 지금 무엇을 하는지, 내 승인을 기다리는지 — 레트로 픽셀 사무실로 한눈에 모니터링하고 직접 지시하는 Windows 데스크탑 동반자입니다.**  
@@ -92,7 +92,7 @@
 - **새 직원 부르기**: 폴더를 고르고 첫 지시를 쓰면 새 창에서 Claude Code를 엽니다. 하던 일을 새 Claude에게 넘길 수도 있습니다.
 - **예약 지시**: 지시를 쓰고 ⏰를 누르면 정한 시각에 보냅니다(24시간 안, PC와 앱이 켜져 있을 때). 못 보냈으면 까닭을 알려 줍니다. 휴대폰에서도 걸고 취소할 수 있습니다.
 - **진행 막대 & 휴게실·회의실**: 책상 위 막대가 파악 → 작업 → 보고로 채워집니다. Claude가 할 일 목록을 세우면 그 실제 단계가 나옵니다. 쉬는 직원은 휴게실로, 인턴과 일하는 직원은 회의실로 걸어갑니다.
-- **근무 일지 & 연말 결산**: 오늘 일한 시간, 지시 횟수, 토큰과 공식 가격으로 셈한 API 환산 비용을 보고, 한 해의 기록을 돌아봅니다.
+- **근무 일지 & 연말 결산**: 오늘 일한 시간, 지시 횟수, 토큰과 공식 가격으로 셈한 API 환산 비용, 직원들이 일한 저장소에 남긴 커밋을 보고, 한 해의 기록을 돌아봅니다.
 - **모던 클린 대시보드**: 픽셀 그래픽 대신 카드 그리드로 대화 상태와 터미널 점프를 한눈에 관리하는 비즈니스 모드(단일 다크톤 `#0d0f17`)를 지원합니다(⚙️ 설정 → 🏢 화면 & 테마 → 화면 동작 모드).
 
 ### 2. 🎵 힐링 코딩 BGM 플레이어 (내장 5곡 ⇄ YouTube 코딩음악)
@@ -139,7 +139,7 @@
 ### 6. ⚙️ 가볍고 견고한 네이티브 Windows 앱
 - **트레이 단독 투명 설정창**: 작업표시줄 트레이 메뉴 우클릭 시 메인 대시보드 로딩 없이 820×680 단독 투명 모달만 가볍게 팝업됩니다.
 - **가벼운 상주**: 대화 기록은 새로 늘어난 부분만 읽고, 창을 숨겨 두면 사무실을 그리지 않습니다.
-- **245개 자동화 단위 테스트 전원 통과**: xUnit 으로 대화 기록 해석, 말풍선 문구, 오늘 통계, 위젯 배치, MCP, AI 플랫폼 연동, 업데이트 확인을 검사합니다.
+- **277개 자동화 단위 테스트 전원 통과**: xUnit 으로 대화 기록 해석, 말풍선 문구, 오늘 통계, 위젯 배치, MCP, AI 플랫폼 연동, 업데이트 확인을 검사합니다.
 
 ---
 
@@ -262,7 +262,7 @@ src/ClaudeOffice/
   ├── SettingsWindow.cs 트레이 전용 820×680 단독 투명 설정 윈도우
   ├── MainWindow.xaml 메인 WebView2 호스트 및 트레이 아이콘 관리
   └── wwwroot/        순수 HTML5 Canvas 픽셀 엔진 (office.js, office.css) · 휴대폰 페이지 · 소개 페이지 · 설치기
-tests/ClaudeOffice.Tests/ 245개 자동화 단위 테스트 (기록 해석, 말풍선, 통계, 위젯 배치, MCP, 보안)
+tests/ClaudeOffice.Tests/ 277개 자동화 단위 테스트 (기록 해석, 말풍선, 통계, 위젯 배치, MCP, 보안)
 ```
 
 ---

@@ -91,6 +91,7 @@ public sealed class TranscriptWatcher : IDisposable
     /// <summary>직원별 누적과 연속 출근을 주는 장부.</summary>
     internal YearLedger? Ledger { get; set; }
     internal Habits? Habits { get; set; }
+    private readonly CommitLog _commits = new();
 
     /// <summary>훅을 넣거나 뺀 직후 설치 상태를 바로 다시 읽게 한다.</summary>
     public void RefreshHookStatus() => _hookCheckNow = true;
@@ -168,7 +169,8 @@ public sealed class TranscriptWatcher : IDisposable
                 ApplyHooks(now);   // 기록 파일을 읽은 뒤에 해야 승인 요청을 그 도구 호출과 짝지을 수 있다
                 ApplyMcpUpdates(now); // Claude 데스크톱 앱 MCP 도구로 들어온 상태 반영
 
-                var json = SnapshotBuilder.Build(_states.Values, now, Window, HookStatus(), Ledger, Habits?.Top);
+                _commits.Refresh(_states.Values);
+                var json = SnapshotBuilder.Build(_states.Values, now, Window, HookStatus(), Ledger, Habits?.Top, _commits.Latest);
                 var comma = json.IndexOf(',');
                 var body = comma >= 0 ? json[comma..] : json;   // 맨 앞 "now" 시각만 바뀐 것은 내용이 바뀐 게 아니다
                 if (!string.Equals(body, _lastBody, StringComparison.Ordinal))

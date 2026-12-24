@@ -140,6 +140,65 @@ public class FailedAndReminderTests
         Assert.Single(See(n, Snap("asking", Ms0 + 62 * Min, Ms0 + 62 * Min), Ms0 + 72 * Min));
     }
 
+    private static string Asked(string json, string ask = "이대로 할까요?") => json.Replace("\"text\"", $"\"ask\":\"{ask}\",\"text\"");
+
+    [Fact]
+    public void QuestionLeftUnanswered_IsToldOnce_EvenAfterAShortTask()
+    {
+        var n = new Notifier();
+        Assert.Empty(See(n, Job("running", 0.1)));
+        var asked = Asked(Job("idle", 1, done: 1));
+        Assert.Empty(See(n, asked));                                           // 바로 답할 수 있으니 잠깐 기다린다
+        Assert.Empty(See(n, asked, Ms0 + 3 * Min));
+        var notice = Assert.Single(See(n, asked, Ms0 + 4 * Min));
+        Assert.StartsWith("❓", notice.Title);
+        Assert.Contains("이대로 할까요?", notice.Text);
+        Assert.Contains("3", notice.Text);
+        Assert.Empty(See(n, asked, Ms0 + 5 * Min));
+        Assert.Empty(See(n, Job("running", 6, asked: 6)));                     // 답함 → 같은 말로 다시 물으면 새 질문
+        Assert.Single(See(n, Asked(Job("sleeping", 7, done: 7, asked: 6)), Ms0 + 11 * Min));
+    }
+
+    [Fact]
+    public void QuestionLeftUnanswered_IsNotTold_WhenThereIsNoNeed()
+    {
+        List<Notice> Later(string json, double at, long seen = 0, bool before = true)
+        {
+            var n = new Notifier();
+            if (before) Assert.Empty(See(n, Job("running", 0.1)));
+            See(n, json);
+            return See(n, json, Ms0 + (long)(at * Min), seen);
+        }
+        var asked = Asked(Job("idle", 1, done: 1));
+        Assert.Single(Later(asked, 5));
+        Assert.Empty(Later(Job("idle", 1, done: 1), 5));                       // 묻지 않고 마침
+        Assert.Empty(Later(asked, 5, seen: Ms0 + 2 * Min));                    // 이미 확인함
+        Assert.Empty(Later(asked, 5, before: false));                          // 프로그램을 켜기 전에 물어본 것
+        Assert.Empty(Later(asked, 30));                                        // PC 가 잠들었다 깨어남
+        Assert.Empty(Later(Asked(Job("idle", 12, done: 12)), 16));             // 오래 걸린 일의 알림으로 이미 알림
+        App.Settings.NotifyWaiting = false;
+        try { Assert.Empty(Later(asked, 5)); }
+        finally { App.Settings.NotifyWaiting = true; }
+        App.Settings.NotifyDone = false;
+        try { Assert.Single(Later(Asked(Job("idle", 12, done: 12)), 16)); }    // 완료 알림을 꺼 두어도 질문은 알린다
+        finally { App.Settings.NotifyDone = true; }
+    }
+
+    [Fact]
+    public void QuestionLeftUnanswered_FromARealRecord()
+    {
+        var s = new TranscriptState("a.jsonl", "q1", null);
+        var n = new Notifier();
+        string At(double min) => SnapshotBuilder.Build([s], T0.AddMinutes(min), TimeSpan.FromHours(12));
+        Prompt(s, 0);
+        Assert.Empty(See(n, At(0.1)));
+        Apply(s, new { type = "assistant", timestamp = T0.AddSeconds(30), message = new { id = "m1", model = "claude-opus-5-6", stop_reason = "end_turn",
+            content = new object[] { new { type = "text", text = "고쳤습니다.\n\n바로 배포할까요?" } } } });
+        Assert.Empty(See(n, At(1)));
+        Assert.Contains("바로 배포할까요?", Assert.Single(See(n, At(1), Ms0 + 4 * Min)).Text);
+        Assert.Empty(See(n, At(9)));                                           // 조는 모습으로 바뀌어도 한 번만
+    }
+
     [Fact]
     public void WaitFromBeforeStart_IsNeverRepeated()
     {
