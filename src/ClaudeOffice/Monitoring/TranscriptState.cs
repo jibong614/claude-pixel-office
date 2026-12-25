@@ -7,6 +7,9 @@ internal sealed record PendingTool(string Id, string Name, string Text, Activity
 /// <summary>뒤에서 돌리는 일. At: 띄울 때까지 쓴 도구 수.</summary>
 internal sealed record BackTask(string Id, bool Intern, string Text, DateTime StartUtc, int At);
 
+/// <summary>다른 세션의 소식에 깨어나기 전의 모습 — 마친 시각·물음·걸린 시간의 시작점·답.</summary>
+internal sealed record BeforeNews(DateTime DoneUtc, string? Ask, DateTime JobUtc, string? Reply);
+
 /// <summary>직원 상세 패널에 보여 줄 최근 작업 한 줄.</summary>
 internal sealed record LogItem(DateTime Utc, string Icon, string Text);
 
@@ -114,6 +117,13 @@ internal sealed class TranscriptState
 
     /// <summary>응답을 마친 시각. 화면이 이것으로 "결재 대기"(마쳤는데 아직 안 본 일)를 가린다. 새로 일을 시작하면 비운다.</summary>
     public DateTime DoneUtc;
+    public DateTime DoneJobUtc;   // 마친 순간의 JobUtc(다음 소식이 오면 쉰 만큼 밀려 버린다)
+
+    /// <summary>
+    /// 내가 시킨 것이 아니라 다른 세션이 끝났다는 소식에 깨어나 답만 한 동안 채워 둔다. 그 답은 새로 마친 일이 아니므로 화면에는 깨어나기 전의 모습을 보낸다.
+    /// 새 지시를 받거나, 깨어나서 정말 일을 하거나 물어보면 비운다.
+    /// </summary>
+    public BeforeNews? News;
 
     /// <summary>지금 지시의 단계: 0 없음, 1 파악(읽기·생각), 2 작업(수정·실행), 3 보고(응답 완료).</summary>
     public int Stage;

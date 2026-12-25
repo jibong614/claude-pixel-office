@@ -14,7 +14,7 @@
  */
 
 // 이 화면 파일의 버전 — csproj 의 <Version> 과 같아야 한다(다르면 빌드가 멈춘다). 휴대폰 화면이 최신인지 설정 맨 위에 보여 준다
-const PAGE_VERSION = '2.0.00';
+const PAGE_VERSION = '2.0.01';
 
 // ───────────────────────────── 연결 ─────────────────────────────
 
@@ -10560,6 +10560,10 @@ if (btnTestClockInGpt) {
 const news = (ver, date, title, enTitle, items) =>
   ({ id: 'v' + ver, ver: 'v' + ver, date, title, enTitle, items: items.map((x) => x[0]), enItems: items.map((x) => x[1]) });
 const UPDATE_NEWS = [
+  news('2.0.01', '2026-12-25', '할 일이 없는데 뜨던 결재 대기를 고쳤어요', 'No More Empty Reviews', [
+    ['다른 세션이 끝났다는 소식에 직원이 답만 한 것은 "결재 대기"로 세지 않아요', 'When an employee only replies to news from another session, it no longer shows as "To review"'],
+    ['그 전에 물어본 것이나 확인하지 않은 일의 표시는 그대로 남아요', 'Earlier questions and unreviewed work keep their marks'],
+  ]),
   news('2.0.00', '2026-12-25', '물어본 것에 한 번 눌러 답해요', 'Answer Questions with One Click', [
     ['"커밋할까요?"처럼 하나만 물었으면 "네, 그렇게 해 주세요"와 "아니요, 그대로 두세요" 단추가 나와요', 'A single yes-or-no question now comes with "Yes, please go ahead" and "No, leave it as it is" buttons'],
     ['직원이 고를 답을 적어 두었으면 그 답이 단추로 나와요. 결재함, 직원 상세, 대화방, 휴대폰에서 모두 돼요', 'If the employee listed choices, those become the buttons, in the inbox, details, chat room and on the phone'],
@@ -11664,9 +11668,9 @@ function makeInboxRow(sid, kind) {
     const at = done ? s.done : s.since;
     name.textContent = displayName(s);
     meta.textContent = `${teamLabel(s.team)}${at ? ' · ' + fmtAgo(now() - at) : ''}${done && jobTime(s) ? ' · ' + jobTime(s) : ''}`;
-    text.textContent = (kind === 'ask' ? s.ask : done ? s.recap || plainMd(s.reply) || s.prompt || s.text : s.text) || '';
+    text.textContent = (kind === 'ask' ? s.ask : done ? plainMd(s.recap || s.reply) || s.prompt || s.text : s.text) || '';
     recap.hidden = kind !== 'ask' || !s.recap;   // 직원이 적은 한 일 — 물음만으로는 무엇에 대한 것인지 모를 때가 있다
-    recap.textContent = recap.hidden ? '' : s.recap;
+    recap.textContent = recap.hidden ? '' : plainMd(s.recap);
     renderAnswers(answers, kind === 'ask' ? s : null, tell);
 
     const c = kind === 'wait' ? null : s.changes, ft = c ? JSON.stringify(c) : '';

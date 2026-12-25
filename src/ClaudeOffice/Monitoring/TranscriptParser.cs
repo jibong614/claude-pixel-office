@@ -188,10 +188,23 @@ internal static partial class TranscriptParser
             s.Prompts++;
             s.Ask = null;
             s.Wrap = null;
+            s.News = null;
             s.Log(ts, "📨", L.T("하는 중에 보탠 말: ", "Added while working: ") + ToolCatalog.Clip(clean, 60));
         }
         s.LastPromptBetween = true;
     }
+
+    /// <summary>이 직원이 띄운 다른 세션이 한 차례를 마쳤다고 데스크톱 앱이 넣어 주는 소식인가. 사람이 쓴 글은 들어 있지 않다.</summary>
+    private static bool IsSessionNews(string raw) =>
+        raw.Contains("<side-sessions-event>", StringComparison.Ordinal) || raw.Contains("finished a turn. Its Claude Code session", StringComparison.Ordinal);
+
+    /// <summary>소식에 깨어나 한 것이 읽고 전하는 데서 그치지 않고 시킨 일을 이어 간 것인가.</summary>
+    private static bool IsRealWork(string tool, Activity act, JsonElement input) =>
+        ToolCatalog.IsEditTool(tool) || act == Activity.Delegating || tool.EndsWith("__start_session", StringComparison.Ordinal)
+        || tool is "Bash" or "PowerShell" && Str(input, "command") is { } c && GitWrite().IsMatch(c);
+
+    [GeneratedRegex(@"\bgit\b[^|;&\n]*\s(?:commit|push|merge|tag)\b")]
+    private static partial Regex GitWrite();
 
     private static void OnPrompt(TranscriptState s, string? raw, DateTime ts)
     {
@@ -226,7 +239,12 @@ internal static partial class TranscriptParser
         }
 
         var clean = CleanPrompt(raw);
-        if (clean is null) return;   // 슬래시 명령·시스템 알림처럼 태그만 있는 메시지
+        if (clean is null)   // 슬래시 명령·시스템 알림처럼 태그만 있는 메시지
+        {
+            if (raw.Contains("<task-notification>", StringComparison.Ordinal)) s.News = null;   // 시킨 일의 나머지가 끝난 것
+            else if (IsSessionNews(raw) && (s.DoneUtc != default || s.Stage == 0)) s.News ??= new BeforeNews(s.DoneUtc, s.Ask, s.DoneJobUtc, s.LastReply);
+            return;
+        }
         s.Talked |= s.LineOwn;
 
         s.LastPrompt = clean;
@@ -336,6 +354,7 @@ internal static partial class TranscriptParser
                         if (name is "TaskStop" or "KillShell" && (Str(input, "task_id") ?? Str(input, "shell_id")) is { } stopped) s.Back.Remove(stopped);
                         var (act, icon) = ToolCatalog.Classify(name);
                         var text = ToolCatalog.Describe(name, input);
+                        if (s.News != null && IsRealWork(name, act, input)) s.News = null;
                         string? step = name == ToolCatalog.PlanTool ? ApplyPlan(s, input) : null;
                         if (act is Activity.Writing or Activity.Running or Activity.Delegating or Activity.Working) s.Stage = 2;
                         s.Pending[id] = new PendingTool(id, name, text, act, icon, ts, ToolCatalog.IsEditTool(name) ? Str(input, "file_path") ?? Str(input, "notebook_path") : null);
@@ -360,14 +379,14 @@ internal static partial class TranscriptParser
         if (!hasToolUse && stop is "end_turn" or "stop_sequence" or "max_tokens" or "refusal")
         {
             s.Pending.Clear();
-            s.DoneUtc = ts;
+            (s.DoneUtc, s.DoneJobUtc) = (ts, s.JobUtc);
             s.Stage = 3;
             // 마지막 단계만 남긴 채 답을 마쳤으면 그 단계도 끝난 것(마지막에는 따로 갱신하지 않는다). 더 남았으면 그대로 둔다
             if (s is { FromPlan: true, PlanOld: false, Todos: { Count: > 0 } plan } && plan[^1].Status == "in_progress" && plan.SkipLast(1).All(x => x.Status == "completed"))
                 s.Todos = [.. plan.SkipLast(1), plan[^1] with { Status = "completed" }];
             s.SetBase(Activity.Idle, "☕", L.T("대기 중", "Standing by"), ts);
             var mid = Str(msg, "id");
-            s.Finished?.Add(new FinishItem(s.Prompts, mid, ts, s.LastPrompt, s.LastReply, null));
+            if (s.News is null) s.Finished?.Add(new FinishItem(s.Prompts, mid, ts, s.LastPrompt, s.LastReply, null));
             if (mid is null || mid != s.LastCompletedMessageId)
             {
                 s.LastCompletedMessageId = mid;
@@ -381,6 +400,7 @@ internal static partial class TranscriptParser
     private static void NoteAsk(TranscriptState s, string text)
     {
         s.Ask = s.Wrap?.Ask ?? AskOf(text);
+        if (s.Ask != null) s.News = null;
         s.Answers = s.Ask is null ? null : s.Wrap is { Answers.Length: > 0 } w ? w.Answers : QuickAnswers.For(s.Ask, s.Wrap?.Ask ?? text);
     }
 
@@ -486,6 +506,7 @@ internal static partial class TranscriptParser
         s.PromptUtc = s.JobUtc = s.JobAtUtc = ts;
         s.Ask = null;
         s.Wrap = null;
+        s.News = null;
     }
 
     /// <summary>파일 하나를 고친 결과를 적는다. 줄 수는 기록에 있는 것(structuredPatch)만 쓰고, 없으면 모르는 채로 둔다.</summary>

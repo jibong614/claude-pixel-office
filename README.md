@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/jibong614/claude-pixel-office?color=7c3aed&label=Release)](https://github.com/jibong614/claude-pixel-office/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4)](https://github.com/jibong614/claude-pixel-office)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)](https://dotnet.microsoft.com/download/dotnet/8.0)
-[![Tests](https://img.shields.io/badge/Tests-326%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
+[![Tests](https://img.shields.io/badge/Tests-335%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
 [![License](https://img.shields.io/github/license/jibong614/claude-pixel-office?color=green)](LICENSE)
 
 **Claude Code뿐만 아니라 Google Antigravity, Cursor, Windsurf, ChatGPT 등 다양한 AI 코딩 어시스턴트가 지금 무엇을 하는지, 내 승인을 기다리는지 — 레트로 픽셀 사무실로 한눈에 모니터링하고 직접 지시하는 Windows 데스크탑 동반자입니다.**  
@@ -139,7 +139,7 @@
 ### 6. ⚙️ 가볍고 견고한 네이티브 Windows 앱
 - **트레이 단독 투명 설정창**: 작업표시줄 트레이 메뉴 우클릭 시 메인 대시보드 로딩 없이 820×680 단독 투명 모달만 가볍게 팝업됩니다.
 - **가벼운 상주**: 대화 기록은 새로 늘어난 부분만 읽고, 창을 숨겨 두면 사무실을 그리지 않습니다.
-- **326개 자동화 단위 테스트 전원 통과**: xUnit 으로 대화 기록 해석, 말풍선 문구, 오늘 통계, 위젯 배치, MCP, AI 플랫폼 연동, 업데이트 확인을 검사합니다.
+- **335개 자동화 단위 테스트 전원 통과**: xUnit 으로 대화 기록 해석, 말풍선 문구, 오늘 통계, 위젯 배치, MCP, AI 플랫폼 연동, 업데이트 확인을 검사합니다.
 
 ---
 
@@ -262,7 +262,7 @@ src/ClaudeOffice/
   ├── SettingsWindow.cs 트레이 전용 820×680 단독 투명 설정 윈도우
   ├── MainWindow.xaml 메인 WebView2 호스트 및 트레이 아이콘 관리
   └── wwwroot/        순수 HTML5 Canvas 픽셀 엔진 (office.js, office.css) · 휴대폰 페이지 · 소개 페이지 · 설치기
-tests/ClaudeOffice.Tests/ 326개 자동화 단위 테스트 (기록 해석, 말풍선, 통계, 위젯 배치, MCP, 보안)
+tests/ClaudeOffice.Tests/ 335개 자동화 단위 테스트 (기록 해석, 말풍선, 통계, 위젯 배치, MCP, 보안)
 ```
 
 ---

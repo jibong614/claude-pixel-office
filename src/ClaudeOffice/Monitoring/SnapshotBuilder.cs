@@ -160,6 +160,9 @@ internal static class SnapshotBuilder
         var internList = interns.ToList();
         var today = now.ToLocalTime().Date;
         bool isDone = back is null && s.DoneUtc != default && s.EndedUtc < s.DoneUtc;
+        var news = isDone ? s.News : null;   // 다른 세션의 소식에 답만 했으면 그 전의 모습으로
+        if (news != null) isDone = news.DoneUtc != default;
+        var (doneUtc, ask, jobUtc) = news is null ? (s.DoneUtc, s.Ask, s.JobUtc) : (news.DoneUtc, news.Ask, news.JobUtc);
 
         return new EmployeeDto(
             Id: s.Id,
@@ -188,18 +191,18 @@ internal static class SnapshotBuilder
             Thinking: TranscriptParser.RedactSecrets(s.LastThinking),
             Todos: s.PlanOld ? null : s.Todos?.Select(t => new TodoDto(TranscriptParser.RedactSecrets(t.Content) ?? t.Content, t.Status)).ToList(),
             Secret: s.HasSecret,
-            Done: isDone ? Ms(s.DoneUtc) : null,
+            Done: isDone ? Ms(doneUtc) : null,
             Stage: back != null ? 2 : s.Stage > 0 ? s.Stage : null,
             NoNews: s.NoNews ? true : null,
             Changes: ChangesOf(s, internList),
-            Ask: isDone ? TranscriptParser.RedactSecrets(s.Ask) : null,
+            Ask: isDone ? TranscriptParser.RedactSecrets(ask) : null,
             Back: back?.Count,
             Asked: s.JobUtc != default ? Ms(s.PromptUtc) : null,
-            Job: s.JobUtc != default ? Ms(s.JobUtc) : null,
+            Job: jobUtc != default ? Ms(jobUtc) : null,
             Packed: s.Packed is { } p ? new PackedDto(Ms(p.Utc), p.Auto, p.From, p.To) : null,
             Given: s.Given.Length > 0 ? s.Given.Select(g => new GivenDto(Ms(g.Utc), g.Path, TranscriptParser.RedactSecrets(g.Caption))).ToList() : null,
-            Answers: isDone && s.Ask != null ? s.Answers : null,
-            Recap: isDone ? TranscriptParser.RedactSecrets(s.Wrap?.Recap) : null);
+            Answers: isDone && news is null && ask != null ? s.Answers : null,
+            Recap: isDone ? TranscriptParser.RedactSecrets(s.Wrap?.Recap ?? (news?.Reply is { } said ? ToolCatalog.Clip(said, 300) : null)) : null);
     }
 
     // 뒤에서 도는 일을 어디까지 "남은 일"로 볼지. 켜 둔 서버는 끝나지 않으므로 오래됐거나 그 뒤로 일을 많이 했으면 기다리지 않는다
