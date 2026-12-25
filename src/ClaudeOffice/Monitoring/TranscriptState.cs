@@ -139,6 +139,10 @@ internal sealed class TranscriptState
     /// 원래 대화가 사무실에 있으면 그쪽에서 이미 세므로 더하지 않는다(<see cref="SnapshotBuilder"/>).
     /// </summary>
     public Dictionary<string, DayStats>? Copied;
+    public bool LineOwn;   // 지금 읽는 줄이 이 대화의 것인가(베낀 줄은 원래 대화의 sessionId 를 갖고 있다)
+    public bool Talked;    // 이 대화에서 직접 묻거나 답한 적이 있다
+    /// <summary>앞 대화를 베껴 갖고만 있고, 갈라진 뒤로는 아무 말도 오가지 않았다.</summary>
+    public bool OnlyCopied => Copied is { Count: > 0 } && !Talked;
 
     /// <summary>일한 폴더들 — 근무 일지의 "남긴 커밋"을 여기서 찾는다.</summary>
     public readonly HashSet<string> Dirs = new(StringComparer.OrdinalIgnoreCase);

@@ -160,6 +160,31 @@ public class ReviewAndChatTests
     [InlineData("| 이거 할까요? |", null)]
     public void Ask_IsTheClosingQuestionOnly(string text, string? ask) => Assert.Equal(ask, TranscriptParser.AskOf(text));
 
+    [Theory]
+    [InlineData("다 봤어요.\n\n어느 쪽으로 할지 정해 주세요. 1번이면 따로 할 일은 없습니다.", "어느 쪽으로 할지 정해 주세요. 1번이면 따로 할 일은 없습니다.")]
+    [InlineData("그렇다면 시간을 얼마로 할지 알려 주세요.", "그렇다면 시간을 얼마로 할지 알려 주세요.")]
+    [InlineData("표기가 예전 판입니다. 고칠지 말씀해 주세요.", "표기가 예전 판입니다. 고칠지 말씀해 주세요.")]
+    [InlineData("버전을 올릴까요? 지금은 1.0.0입니다. 이제 창에 나옵니다. 구분하기 쉽습니다. 다시 빌드해야 합니다.", "버전을 올릴까요? 지금은 1.0.0입니다. 이제 창에 나옵니다. 구분하기 쉽습니다. 다시 빌드해야 합니다.")]
+    [InlineData("다 봤어요.\n\n어떻게 할까요?\n\n1. 지금 고치기\n   - 5분이면 됩니다\n2. 나중에 고치기", "어떻게 할까요?")]
+    [InlineData("정하실 것:\n1. 버전을 올릴지 정해 주세요.\n2. 화면은 아직 못 봤어요.", "버전을 올릴지 정해 주세요.")]
+    [InlineData("어느 쪽으로 할까요?\n\n| 안 | 걸리는 일 |\n|---|---|\n| 하나 | 적음 |", "어느 쪽으로 할까요?")]
+    [InlineData("**정리할 것:** 시험 자료가 남았습니다. 지워도 될까요?\n\n나머지는 다 끝났습니다.", "정리할 것: 시험 자료가 남았습니다. 지워도 될까요?")]
+    [InlineData("Two ways to fix it. Let me know which you prefer.", "Two ways to fix it. Let me know which you prefer.")]
+    public void Ask_IsNotMissed(string text, string ask) => Assert.Equal(ask, TranscriptParser.AskOf(text));
+
+    [Theory]
+    [InlineData("안녕하세요! 어떤 일부터 도와드릴까요?")]
+    [InlineData("무엇을 도와드릴까요?")]
+    [InlineData("All done. Anything else?")]
+    [InlineData("Hello! What can I help you with today?")]
+    [InlineData("Let me know if you need anything.")]
+    [InlineData("필요하면 말씀해 주세요.")]
+    [InlineData("공개하려면 \"올려줘\"라고 말씀해 주세요.")]
+    [InlineData("왜 그랬을까요? 까닭은 이렇습니다.\n\n고친 것:\n- 하나\n- 둘")]
+    [InlineData("```\n지울까요?\n\n```\n다 됐습니다.")]
+    [InlineData("고친 것\n- \"이름을 바꿀까요?\"라고 묻던 창을 없앴어요\n- 저절로 바뀝니다")]
+    public void Greetings_AndPlainEndings_AreNotAsks(string text) => Assert.Null(TranscriptParser.AskOf(text));
+
     [Fact]
     public void Ask_IsSentWithDone_AndClearedByNextInstruction()
     {

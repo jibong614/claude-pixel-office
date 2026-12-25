@@ -14,12 +14,11 @@ internal sealed record CommitDto(long At, string Repo, string Title);
 internal sealed partial class CommitLog
 {
     private const int MaxSend = 200, TitleMax = 120, MaxRead = 1 << 20;
-    private const long CheckEveryMs = 5000, LookAgainMs = 60_000;
+    private const long CheckEveryMs = 5000;
 
     private sealed record Repo(string Name, string Log);
     private readonly record struct Move(string Old, string New, long At, string Kind, string Title);
 
-    private readonly Dictionary<string, (Repo? Repo, long At)> _where = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (long Len, DateTime Time, List<Move> Commits)> _read = new(StringComparer.OrdinalIgnoreCase);
     private long _next;
     private int _busy;
@@ -51,30 +50,7 @@ internal sealed partial class CommitLog
         Latest = found.Count > 0 ? found : null;
     }
 
-    private Repo? Find(string dir)
-    {
-        long tick = Environment.TickCount64;
-        if (_where.TryGetValue(dir, out var seen) && (seen.Repo != null || tick - seen.At < LookAgainMs)) return seen.Repo;
-        Repo? repo = null;
-        try
-        {
-            for (var d = new DirectoryInfo(dir); d != null && repo == null; d = d.Parent)
-            {
-                var git = Path.Combine(d.FullName, ".git");
-                if (Directory.Exists(git)) repo = new Repo(d.Name, Path.Combine(git, "logs", "HEAD"));
-                else if (File.Exists(git) && File.ReadAllText(git).Trim() is var link && link.StartsWith("gitdir:", StringComparison.Ordinal))
-                {
-                    var real = Path.GetFullPath(Path.Combine(d.FullName, link[7..].Trim()));
-                    // 나눠 쓰는 작업 폴더(worktree)는 원래 저장소의 이름으로
-                    int at = real.IndexOf(@"\.git\worktrees\", StringComparison.OrdinalIgnoreCase);
-                    repo = new Repo(at > 0 ? Path.GetFileName(real[..at]) : d.Name, Path.Combine(real, "logs", "HEAD"));
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
-        _where[dir] = (repo, tick);
-        return repo;
-    }
+    private static Repo? Find(string dir) => RepoRoot.Find(dir) is { } r ? new Repo(Path.GetFileName(r.Root.TrimEnd('\\')), r.Log) : null;
 
     private List<Move> Read(string log)
     {

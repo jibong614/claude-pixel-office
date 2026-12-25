@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/jibong614/claude-pixel-office?color=7c3aed&label=Release)](https://github.com/jibong614/claude-pixel-office/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4)](https://github.com/jibong614/claude-pixel-office)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)](https://dotnet.microsoft.com/download/dotnet/8.0)
-[![Tests](https://img.shields.io/badge/Tests-277%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
+[![Tests](https://img.shields.io/badge/Tests-300%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
 [![License](https://img.shields.io/github/license/jibong614/claude-pixel-office?color=green)](LICENSE)
 
 **See at a glance what Claude Code, Google Antigravity, Cursor, Windsurf, ChatGPT, and other AI coding assistants are doing — as a retro pixel-art office on Windows with direct instruction delivery.**  
@@ -140,7 +140,7 @@
 ### 6. ⚙️ Lightweight, Native Windows Performance
 - **Standalone Transparent Settings**: Right-click the system tray to open a lightweight 820×680 modal without loading the main dashboard.
 - **Light in the Background**: Only the newly added part of each transcript is read, and the office is not drawn while its window is hidden.
-- **277 Passing Automated Unit Tests**: xUnit tests cover transcript parsing, speech-bubble phrases, daily stats, widget placement, MCP, AI platform integration, update checks, and security.
+- **300 Passing Automated Unit Tests**: xUnit tests cover transcript parsing, speech-bubble phrases, daily stats, widget placement, MCP, AI platform integration, update checks, and security.
 
 ---
 
@@ -263,7 +263,7 @@ src/ClaudeOffice/
   ├── SettingsWindow.cs Tray-exclusive 820×680 standalone transparent settings modal
   ├── MainWindow.xaml Main WebView2 host and tray management
   └── wwwroot/        Pure HTML5 Canvas pixel engine (office.js, office.css) · phone page · intro page · installer
-tests/ClaudeOffice.Tests/ 277 automated unit tests (transcript parsing, phrases, stats, widget placement, MCP, security)
+tests/ClaudeOffice.Tests/ 300 automated unit tests (transcript parsing, phrases, stats, widget placement, MCP, security)
 ```
 
 ---

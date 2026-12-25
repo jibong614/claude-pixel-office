@@ -14,7 +14,7 @@
  */
 
 // 이 화면 파일의 버전 — csproj 의 <Version> 과 같아야 한다(다르면 빌드가 멈춘다). 휴대폰 화면이 최신인지 설정 맨 위에 보여 준다
-const PAGE_VERSION = '1.9.97';
+const PAGE_VERSION = '1.9.99';
 
 // ───────────────────────────── 연결 ─────────────────────────────
 
@@ -702,7 +702,7 @@ function checkFirstLaunchMode() {
     }
   }
 }
-// 팀(작업 폴더) 표시: {팀: {name, color(RUGS 번호)}} · 팀 순서 · 직원 자리 순서(세션 ID). 휴대폰은 PC가 보낸 것을 쓴다(remoteShare)
+// 팀(같은 저장소, 아니면 작업 폴더) 표시: {팀: {name, color(RUGS 번호)}} · 팀 순서 · 직원 자리 순서(세션 ID). 휴대폰은 PC가 보낸 것을 쓴다(remoteShare)
 const teamPrefs = store.get('teams', {}) || {};
 let teamOrder = store.get('teamOrder', []) || [];
 let seatOrder = store.get('seatOrder', []) || [];
@@ -1238,6 +1238,7 @@ function onSnapshot(snap) {
   rewardWork(snap);
   ensureSessionsGender(snap.sessions);
   data = snap;
+  adoptTeams(snap.sessions);
   noteHabits();
   skew = (snap.now || Date.now()) - Date.now();
   if (SETTINGS_WINDOW) { refreshSettings(); return; }
@@ -1472,7 +1473,7 @@ function ensureLayout() {
   layoutKey = key;
 
   dpr = window.devicePixelRatio || 1;
-  // 팀(작업 폴더)별로 묶기 — 먼저 출근한 순서 유지
+  // 팀별로 묶기 — 먼저 출근한 순서 유지
   const teams = new Map();
   for (const s of list) {
     if (!teams.has(s.team)) teams.set(s.team, []);
@@ -1562,6 +1563,23 @@ function currentTeams() {
   for (const s of data.sessions) { if (!m.has(s.team)) m.set(s.team, []); m.get(s.team).push(s); }
   orderTeams(m);
   return [...m.keys()];
+}
+
+/**
+ * 1.9.98 부터 같은 저장소의 직원은 한 팀이다. 그전에 하위 폴더 팀에 정해 둔 이름·색·순서는 저장소 팀으로 옮긴다
+ * (저장소 팀에 이미 정한 것이 있으면 그것을 따른다). 예전 것은 지우지 않는다.
+ */
+function adoptTeams(sessions) {
+  if (REMOTE || DEMO || WIDGET_WINDOW || SETTINGS_WINDOW) return;
+  let changed = false;
+  for (const s of sessions) {
+    const old = (s.cwd || '').replace(/\//g, '\\').split('\\').filter(Boolean).slice(-2).join('/');
+    if (!old || old === s.team) continue;
+    if (teamPrefs[old] && !teamPrefs[s.team]) { teamPrefs[s.team] = { ...teamPrefs[old] }; changed = true; }
+    const at = teamOrder.indexOf(old);
+    if (at >= 0 && !teamOrder.includes(s.team)) { teamOrder[at] = s.team; changed = true; }
+  }
+  if (changed) saveTeams();
 }
 
 function saveTeams() {
@@ -10542,6 +10560,14 @@ if (btnTestClockInGpt) {
 const news = (ver, date, title, enTitle, items) =>
   ({ id: 'v' + ver, ver: 'v' + ver, date, title, enTitle, items: items.map((x) => x[0]), enItems: items.map((x) => x[1]) });
 const UPDATE_NEWS = [
+  news('1.9.99', '2026-12-25', '물어본 것을 더 잘 알아들어요', 'Better at Spotting Questions', [
+    ['"어느 쪽으로 할지 정해 주세요"처럼 물음표 없이 묻거나, 물은 뒤 고를 것을 늘어놓아도 알아채요', 'Notices questions without a question mark, and questions followed by a list of choices'],
+    ['"무엇을 도와드릴까요?" 같은 인사말은 물어본 것으로 세지 않아요', 'Small talk like "Anything else?" no longer counts as a question'],
+  ]),
+  news('1.9.98', '2026-12-25', '같은 저장소는 한 팀으로 모여요', 'One Team per Repository', [
+    ['같은 저장소의 다른 폴더에서 일하는 직원들이 한 팀에 모여 앉아요', 'Employees working in different folders of the same repository now sit together'],
+    ['사이드 채팅을 열기만 했을 때 똑같은 직원이 하나 더 앉던 것을 고쳤어요', 'Opening a side chat without typing no longer seats a duplicate employee'],
+  ]),
   news('1.9.97', '2026-12-25', '겹치던 알림과 상단 메뉴를 고쳤어요', 'Overlapping Alerts and Top Bar Fixed', [
     ['아래쪽 알림이 서로 겹치거나 음악 막대와 직원 상세를 가리지 않아요', 'Alerts no longer cover each other, the music bar or employee details'],
     ['창이 좁으면 상단 메뉴가 그림과 숫자로 짧아져 간판을 가리지 않아요', 'In narrow windows the top bar shortens to icons and numbers instead of covering the sign'],
@@ -15699,8 +15725,8 @@ const RENDER = {
   teams(it, row) {
     row.classList.add('stack');
     const box = elem('div', 'teamlist');
-    row.append(elem('div', 'desc', T('팀은 작업 폴더의 마지막 두 단계입니다. 이름·카펫 색·순서를 정하면 휴대폰에도 같게 보입니다. 직원 자리는 직원 상세의 ◀ ▶ 로 옮깁니다.',
-      "A team is the last two levels of the working folder. Names, rug colors and order look the same on your phone. Move an employee's seat with ◀ ▶ in their details.")), box);
+    row.append(elem('div', 'desc', T('같은 git 저장소에서 일하는 직원이 한 팀입니다(저장소가 아니면 작업 폴더별). 이름·카펫 색·순서를 정하면 휴대폰에도 같게 보입니다. 직원 자리는 직원 상세의 ◀ ▶ 로 옮깁니다.',
+      "Employees working in the same git repository form a team (or the same folder, if it is not a repository). Names, rug colors and order look the same on your phone. Move an employee's seat with ◀ ▶ in their details.")), box);
     let builtKey = null;
     const inputs = new Map();
     return () => {

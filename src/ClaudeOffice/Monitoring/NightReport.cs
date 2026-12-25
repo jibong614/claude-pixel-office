@@ -40,18 +40,19 @@ internal static partial class NightReport
             .OrderByDescending(f => f.LastWriteTimeUtc);
 
         var seen = new HashSet<string>(StringComparer.Ordinal);   // 갈라져 나온 대화는 앞 기록을 그대로 베껴 갖고 있다 — 같은 답을 두 번 세지 않게
+        var read = new List<TranscriptState>();
         foreach (var f in files)
         {
-            try
-            {
-                var s = Read(f, fromUtc, ref cut);
-                foreach (var x in s.Finished!.Where(x => x.Utc >= fromUtc && x.Utc <= toUtc).GroupBy(x => x.Order).Select(g => g.Last()))
-                {
-                    if (x.MessageId != null && !seen.Add(x.MessageId)) continue;
-                    items.Add(new NightItem(s.Id, SnapshotBuilder.NameOf(s), SnapshotBuilder.TeamOf(s), SnapshotBuilder.Ms(x.Utc), Line(x.Prompt), Line(x.Reply), x.Fail));
-                }
-            }
+            try { read.Add(Read(f, fromUtc, ref cut)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { cut = true; }
+        }
+        foreach (var s in read.OrderBy(s => s.OnlyCopied))   // 베끼기만 한 대화는 나중에 — 원래 직원의 일로 적히게
+        {
+            foreach (var x in s.Finished!.Where(x => x.Utc >= fromUtc && x.Utc <= toUtc).GroupBy(x => x.Order).Select(g => g.Last()))
+            {
+                if (x.MessageId != null && !seen.Add(x.MessageId)) continue;
+                items.Add(new NightItem(s.Id, SnapshotBuilder.NameOf(s), SnapshotBuilder.TeamOf(s), SnapshotBuilder.Ms(x.Utc), Line(x.Prompt), Line(x.Reply), x.Fail));
+            }
         }
 
         items.Sort((a, b) => b.T.CompareTo(a.T));

@@ -88,6 +88,7 @@ internal static partial class TranscriptParser
         if (ts > s.LastEventUtc) s.LastEventUtc = ts;
         CountJob(s, ts);
         s.Cwd = Str(r, "cwd") ?? s.Cwd;
+        s.LineOwn = Str(r, "sessionId") is not { Length: > 0 } sid || sid.Equals(s.Id, StringComparison.OrdinalIgnoreCase);
         s.Entrypoint = Str(r, "entrypoint") ?? s.Entrypoint;
         s.GitBranch = Str(r, "gitBranch") ?? s.GitBranch;
     }
@@ -224,6 +225,7 @@ internal static partial class TranscriptParser
 
         var clean = CleanPrompt(raw);
         if (clean is null) return;   // 슬래시 명령·시스템 알림처럼 태그만 있는 메시지
+        s.Talked |= s.LineOwn;
 
         s.LastPrompt = clean;
         s.LastPromptFromPhone = s.LastPromptBetween = false;
@@ -248,6 +250,7 @@ internal static partial class TranscriptParser
 
     private static void OnAssistant(TranscriptState s, JsonElement r, DateTime ts)
     {
+        s.Talked |= s.LineOwn;
         if (!r.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object) return;
 
         var model = Str(msg, "model");
@@ -374,31 +377,64 @@ internal static partial class TranscriptParser
 
     /// <summary>
     /// 답의 마지막 줄에서 묻고 있으면 그 말을 앞 문장과 함께(길면 물음에 가까운 것부터) 그대로 돌려준다. 아니면 null.
+    /// 물은 뒤 고를 것을 늘어놓거나 다른 문단을 덧붙였으면 끝의 몇 줄을 거슬러 본다 — 거기서는 "할까요?"·"할지 정해 주세요"처럼 분명히 묻는 것만.
     /// 물음표가 없으면 "알려 주세요"·"정해 주세요"처럼 답을 달라는 말만 — "필요하면 말씀해 주세요" 같은 인사말은 뺀다.
     /// </summary>
     internal static string? AskOf(string text)
     {
-        var last = text.TrimEnd().Split('\n')[^1].Trim();
-        if (last.Length == 0 || last[0] == '|' || last.StartsWith("```", StringComparison.Ordinal)) return null;
+        var lines = text.TrimEnd().Split('\n');
+        if (AskIn(lines[^1]) is { } said) return said;
+        string? item = null;
+        bool Item(int i) => AskItem().IsMatch(lines[i]);
+        for (int i = lines.Length - 1; i >= 0 && lines.Length - i <= AskLines && !lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal); i--)
+        {
+            if (lines[i].Trim().Length == 0) continue;
+            if (Item(i)) { item = AskIn(lines[i], only: true) ?? item; continue; }   // "정하실 것" 목록 — 맨 위의 것부터
+            int next = i + 1;
+            while (next < lines.Length && lines[next].Trim().Length == 0) next++;
+            bool list = next < lines.Length && Item(next);
+            if (next < lines.Length && (list || next > i + 1) && AskIn(lines[i], only: !list) is { } asked) return asked;
+            if (item != null) return item;
+        }
+        return item;
+    }
+
+    /// <param name="only">"할까요?"·"할지 정해 주세요"처럼 분명히 묻는 것만.</param>
+    private static string? AskIn(string line, bool only = false)
+    {
+        var last = line.Trim();
+        if (last.Length == 0 || last[0] is '|' or '#' || last.StartsWith("```", StringComparison.Ordinal)) return null;
+        if (only) last = AskLead().Replace(last, "");
         last = AskMarks().Replace(last, "").Trim();
         var parts = SentenceEnds().Split(last);
-        int at = Array.FindLastIndex(parts, Asks);
-        if (at < 0 || at < parts.Length - 3) return null;   // 물음 뒤에 한두 마디 덧붙인 것까지("고칠까요? 다른 것은 건드리지 않습니다.")
+        int at = Array.FindLastIndex(parts, only ? Clearly : Asks);
+        // 물음 뒤에 한두 마디 덧붙인 것까지("고칠까요? 다른 것은 건드리지 않습니다."). "할까요?"는 설명이 더 길게 붙어도 묻는 말이다
+        if (at < 0 || at < parts.Length - 3 && (at = Array.FindLastIndex(parts, Clearly)) < 0) return null;
         var said = string.Join(" ", parts[at..]);
         for (int i = at - 1; i >= 0 && said.Length + parts[i].Length < AskMax; i--) said = parts[i] + " " + said;
         return ToolCatalog.Clip(said, AskMax + 40);
 
+        static string Bare(string x) => x.TrimEnd(' ', '"', '”', '\'', '’', ')', ']');
+        static bool Clearly(string x) => AskWhether().IsMatch(Bare(x)) || Bare(x).EndsWith("까요?", StringComparison.Ordinal) && Asks(x) && !x.StartsWith("왜 ", StringComparison.Ordinal);
         static bool Asks(string x)
         {
-            x = x.TrimEnd(' ', '"', '”', '\'', '’', ')', ']');
-            return x.EndsWith('?') || x.EndsWith('？') || AskPlease().IsMatch(x) && !AskPolite().IsMatch(x);
+            x = Bare(x);
+            if (x.EndsWith('?') || x.EndsWith('？')) return !AskGreeting().IsMatch(x);
+            return AskWhether().IsMatch(x) || AskPlease().IsMatch(x) && !AskPolite().IsMatch(x);
         }
     }
 
+    private const int AskLines = 14;
+    [GeneratedRegex(@"^\s*\||^\s*(?:[-*•]|\d{1,2}[.)]|[①-⑳]|[A-Za-z가-힣][.)])\s*\S|^\s{2,}\S")] private static partial Regex AskItem();
+    [GeneratedRegex(@"^(?:[-*•]|\d{1,2}[.)])\s+")] private static partial Regex AskLead();
     [GeneratedRegex(@"\*\*|__|`|^(?:[-*>]\s+|#+\s+)")] private static partial Regex AskMarks();
-    [GeneratedRegex(@"(?<=[.!?？。])\s+(?=\D)")] private static partial Regex SentenceEnds();
+    [GeneratedRegex(@"(?<=[.!?？。])(?:(?<!\d\.)\s+|\s+(?=\D))")] private static partial Regex SentenceEnds();
     [GeneratedRegex(@"(?:알려|정해|골라|선택해|답해)\s?(?:주세요|주십시오)[.!]?$")] private static partial Regex AskPlease();
+    /// <summary>"고칠지 말씀해 주세요" — 앞에 "면"이 있어도(그렇다면 얼마로 할지…) 정해 달라는 말이다.</summary>
+    [GeneratedRegex(@"[가-힣]지(?:를|도|만)?\s(?:먼저\s|꼭\s)?(?:알려|정해|골라|선택해|답해|말씀해)\s?(?:주세요|주십시오)[.!]?$|\blet me know (?:which|whether|what|how)\b.*[.!]$", RegexOptions.IgnoreCase)] private static partial Regex AskWhether();
     [GeneratedRegex(@"면[,\s]")] private static partial Regex AskPolite();
+    /// <summary>일을 마친 뒤의 인사("무엇을 도와드릴까요?", "Anything else?") — 답을 기다리는 것이 아니다.</summary>
+    [GeneratedRegex(@"(?:무엇|뭐|뭘|어떤 (?:일|것|작업)|더)[^.?]{0,12}도와\s?드릴까요\?$|\b(?:anything else|(?:what|how) (?:can|may|would you like) (?:I|me to) (?:help|do|work)\b[^?]{0,40})\?$", RegexOptions.IgnoreCase)] private static partial Regex AskGreeting();
 
     /// <summary>도구를 뒤에서 돌려 놓았으면(명령·인턴) 적어 둔다. 인턴의 기록에는 끝 신호가 없어 직원 것만.</summary>
     private static void NoteBack(TranscriptState s, PendingTool p, JsonElement r, DateTime ts)

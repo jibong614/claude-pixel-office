@@ -107,6 +107,9 @@ internal static class SnapshotBuilder
         // 파일 수정 시각은 최근이어도(세션 목록을 열면 메타데이터 줄이 덧붙는다) 마지막 대화가 오래됐으면 숨긴다.
         var shown = all.Where(s => s.ParentId == null && s.Seen && now - s.LastActivityUtc <= window)
                        .OrderBy(s => s.StartedUtc).ThenBy(s => s.Id, StringComparer.Ordinal).ToList();
+        // 갈라 놓기만 하고 아직 아무 말도 하지 않은 대화(사이드 채팅을 열기만 한 것)는 원래 직원의 기록을 베낀 것뿐이다 — 똑같은 직원이 하나 더 앉지 않게
+        var here = shown.Select(s => s.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        shown.RemoveAll(s => s.OnlyCopied && s.Copied!.Keys.Any(here.Contains));
         var copied = ClaimCopied(shown);
         var sessions = shown.Select(s => ToDto(s, interns[s.Id], [s.Today, .. copied[s.Id]], now, hooksOn) with { Career = ledger?.Careers.GetValueOrDefault(s.Id) }).ToList();
 
@@ -346,7 +349,7 @@ internal static class SnapshotBuilder
     }
 
     /// <summary>
-    /// 작업 폴더의 마지막 두 단계를 팀 이름으로 쓴다(예: C:\Projects\acme\web-shop → acme/web-shop).
+    /// 저장소(저장소가 아니면 작업 폴더)의 마지막 두 단계를 팀 이름으로 쓴다 — 같은 저장소의 직원은 어느 폴더에서 일하든 한 팀(예: C:\Projects\acme\web-shop → acme/web-shop).
     /// 구분자를 '/'로 쓰는 이유: 맑은 고딕은 '\'를 '₩'로 그린다.
     /// </summary>
     internal static string TeamOf(TranscriptState s)
@@ -354,7 +357,7 @@ internal static class SnapshotBuilder
         if (string.IsNullOrWhiteSpace(s.Cwd))
             return Path.GetFileName(Path.GetDirectoryName(s.FilePath)) ?? L.T("기타", "Other");
 
-        var parts = s.Cwd.Replace('/', '\\').TrimEnd('\\').Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        var parts = RepoRoot.TeamDir(s.Cwd).Replace('/', '\\').TrimEnd('\\').Split('\\', StringSplitOptions.RemoveEmptyEntries);
         return parts.Length switch
         {
             0 => L.T("기타", "Other"),
