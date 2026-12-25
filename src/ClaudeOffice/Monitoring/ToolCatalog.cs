@@ -22,11 +22,13 @@ internal static partial class ToolCatalog
     public static bool HasKorean(string? s) => s != null && HangulChar().IsMatch(s);
     public const string PlanTool = "mcp__ccd_turn__update_plan";   // 데스크톱 앱의 계획(할 일 목록) 도구
 
+    public const string WrapTool = "mcp__ccd_turn__wrap_up";       // 일을 마치며 요약과 다음에 할 일을 적는 도구
+
     /// <summary>연결 도구(mcp__서버__도구)의 서버 이름에서 하는 일을 알아본다. 모르면 None.</summary>
     private enum Link { None, Browser, Screen, Terminal, Page, App, Wrap }
     private static Link LinkOf(string tool)
     {
-        if (tool == "mcp__ccd_turn__wrap_up") return Link.Wrap;
+        if (tool == WrapTool) return Link.Wrap;
         var server = tool.Split("__") is { Length: >= 2 } p ? p[1] : "";
         return server switch
         {

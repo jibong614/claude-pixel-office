@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/jibong614/claude-pixel-office?color=7c3aed&label=Release)](https://github.com/jibong614/claude-pixel-office/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4)](https://github.com/jibong614/claude-pixel-office)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)](https://dotnet.microsoft.com/download/dotnet/8.0)
-[![Tests](https://img.shields.io/badge/Tests-300%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
+[![Tests](https://img.shields.io/badge/Tests-326%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
 [![License](https://img.shields.io/github/license/jibong614/claude-pixel-office?color=green)](LICENSE)
 
 **Claude Code뿐만 아니라 Google Antigravity, Cursor, Windsurf, ChatGPT 등 다양한 AI 코딩 어시스턴트가 지금 무엇을 하는지, 내 승인을 기다리는지 — 레트로 픽셀 사무실로 한눈에 모니터링하고 직접 지시하는 Windows 데스크탑 동반자입니다.**  
@@ -83,7 +83,7 @@
 - **외부 AI 창 자동 포커스 & 직접 지시 전달**: 가상 사무실에서 특정 AI 직원에게 지시를 보내면 대상 AI 작업 창을 즉시 포커스하고 클립보드 복사 + `Ctrl+V` + `Enter`로 프롬프트를 자동 전달합니다.
 - **내장 MCP 서버**: Claude 데스크톱·Cursor·Windsurf·Antigravity 같은 MCP 지원 도구가 작업 상태를 사무실에 보고하고, 사무실·휴대폰에서 보낸 지시를 받아 갑니다. 설정에서 버튼 하나로 연결합니다([연결 안내](#-claude-code--멀티-ai-연결-안내)).
 - **실시간 작업 상태 말풍선**: 읽기(`Read`), 검색(`Grep/Glob`), 코드 작성(`Edit/Write`), 명령 실행(`Bash/PowerShell`), 웹 탐색 등 실제 동작을 친근한 한글 말풍선으로 표현합니다.
-- **결재함 & 대화방**: 승인을 기다리는 직원은 빨간색, 일을 마친 직원은 노란색으로 보이고 📋 결재함에 모입니다. 답 끝에 "고칠까요?"처럼 물어본 것은 따로 모아 보여 주고, 그 자리에서 승인하거나 답할 수 있습니다. 대화방에서는 주고받은 대화를 메신저처럼 보고 바로 지시합니다.
+- **결재함 & 대화방**: 승인을 기다리는 직원은 빨간색, 일을 마친 직원은 노란색으로 보이고 📋 결재함에 모입니다. 답 끝에 "고칠까요?"처럼 물어본 것은 따로 모아 "네, 그렇게 해 주세요" 같은 답 단추와 함께 보여 주고, 그 자리에서 승인하거나 답할 수 있습니다. 대화방에서는 주고받은 대화를 메신저처럼 보고 바로 지시합니다.
 - **진짜 끝났을 때만 "마침"**: 뒤에서 돌려 놓은 명령이나 인턴이 남아 있으면 끝날 때까지 기다렸다가 알립니다.
 - **걸린 시간과 고친 파일**: 지시 하나에 얼마나 걸렸는지, 어떤 파일을 몇 줄 고쳤는지 직원 상세와 결재함에 나옵니다.
 - **여러 직원에게 지시**: 직원이나 팀을 골라 같은 지시를 한 번에 보냅니다. 직원마다 언제 전달되는지, 실제로 전해졌는지 보여 줍니다.
@@ -139,7 +139,7 @@
 ### 6. ⚙️ 가볍고 견고한 네이티브 Windows 앱
 - **트레이 단독 투명 설정창**: 작업표시줄 트레이 메뉴 우클릭 시 메인 대시보드 로딩 없이 820×680 단독 투명 모달만 가볍게 팝업됩니다.
 - **가벼운 상주**: 대화 기록은 새로 늘어난 부분만 읽고, 창을 숨겨 두면 사무실을 그리지 않습니다.
-- **300개 자동화 단위 테스트 전원 통과**: xUnit 으로 대화 기록 해석, 말풍선 문구, 오늘 통계, 위젯 배치, MCP, AI 플랫폼 연동, 업데이트 확인을 검사합니다.
+- **326개 자동화 단위 테스트 전원 통과**: xUnit 으로 대화 기록 해석, 말풍선 문구, 오늘 통계, 위젯 배치, MCP, AI 플랫폼 연동, 업데이트 확인을 검사합니다.
 
 ---
 
@@ -262,7 +262,7 @@ src/ClaudeOffice/
   ├── SettingsWindow.cs 트레이 전용 820×680 단독 투명 설정 윈도우
   ├── MainWindow.xaml 메인 WebView2 호스트 및 트레이 아이콘 관리
   └── wwwroot/        순수 HTML5 Canvas 픽셀 엔진 (office.js, office.css) · 휴대폰 페이지 · 소개 페이지 · 설치기
-tests/ClaudeOffice.Tests/ 300개 자동화 단위 테스트 (기록 해석, 말풍선, 통계, 위젯 배치, MCP, 보안)
+tests/ClaudeOffice.Tests/ 326개 자동화 단위 테스트 (기록 해석, 말풍선, 통계, 위젯 배치, MCP, 보안)
 ```
 
 ---

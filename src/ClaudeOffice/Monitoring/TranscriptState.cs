@@ -79,6 +79,8 @@ internal sealed class TranscriptState
     public string? LastPrompt;
     public string? LastReply;     // 가장 최근 assistant 답변 요약(알림·상세 패널용)
     public string? Ask;           // 마지막 답이 나에게 묻는 말로 끝났으면 그 문장
+    public string[]? Answers;     // 그 물음에 한 번 눌러 할 수 있는 답(없으면 직접 쓴다)
+    public WrapUp? Wrap;          // 일을 마치며 따로 적어 둔 요약·물음·고를 답
     public string? LastThinking;  // 최근 생각(thinking) 내용
     public List<TodoItem>? Todos; // TodoWrite·계획(update_plan)에서 등록된 할 일 목록
     public bool FromPlan;         // Todos 가 계획에서 왔는지 — 계획은 지시마다 새로 세운다

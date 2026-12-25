@@ -14,7 +14,7 @@
  */
 
 // 이 화면 파일의 버전 — csproj 의 <Version> 과 같아야 한다(다르면 빌드가 멈춘다). 휴대폰 화면이 최신인지 설정 맨 위에 보여 준다
-const PAGE_VERSION = '1.9.99';
+const PAGE_VERSION = '2.0.00';
 
 // ───────────────────────────── 연결 ─────────────────────────────
 
@@ -10560,6 +10560,10 @@ if (btnTestClockInGpt) {
 const news = (ver, date, title, enTitle, items) =>
   ({ id: 'v' + ver, ver: 'v' + ver, date, title, enTitle, items: items.map((x) => x[0]), enItems: items.map((x) => x[1]) });
 const UPDATE_NEWS = [
+  news('2.0.00', '2026-12-25', '물어본 것에 한 번 눌러 답해요', 'Answer Questions with One Click', [
+    ['"커밋할까요?"처럼 하나만 물었으면 "네, 그렇게 해 주세요"와 "아니요, 그대로 두세요" 단추가 나와요', 'A single yes-or-no question now comes with "Yes, please go ahead" and "No, leave it as it is" buttons'],
+    ['직원이 고를 답을 적어 두었으면 그 답이 단추로 나와요. 결재함, 직원 상세, 대화방, 휴대폰에서 모두 돼요', 'If the employee listed choices, those become the buttons, in the inbox, details, chat room and on the phone'],
+  ]),
   news('1.9.99', '2026-12-25', '물어본 것을 더 잘 알아들어요', 'Better at Spotting Questions', [
     ['"어느 쪽으로 할지 정해 주세요"처럼 물음표 없이 묻거나, 물은 뒤 고를 것을 늘어놓아도 알아채요', 'Notices questions without a question mark, and questions followed by a list of choices'],
     ['"무엇을 도와드릴까요?" 같은 인사말은 물어본 것으로 세지 않아요', 'Small talk like "Anything else?" no longer counts as a question'],
@@ -11612,7 +11616,7 @@ function makeInboxRow(sid, kind) {
   const find = () => data.sessions.find((x) => x.id === sid);
   const done = kind === 'review' || kind === 'ask';   // ask: 물어보며 답을 마친 직원
   const el = elem('div', `ib-row ${done ? 'review' : 'wait'}`);
-  const name = elem('b'), meta = elem('span', 'dim'), text = elem('p', 'ib-text'), files = elem('div', 'ib-files'), asksEl = elem('div', 'ib-asks'), prog = elem('span'), note = elem('span', 'ib-note dim');
+  const name = elem('b'), meta = elem('span', 'dim'), text = elem('p', 'ib-text'), files = elem('div', 'ib-files'), asksEl = elem('div', 'ib-asks'), recap = elem('p', 'ib-recap dim'), answers = elem('div', 'ans-row'), prog = elem('span'), note = elem('span', 'ib-note dim');
   const head = elem('div', 'ib-head'), foot = elem('div', 'ib-foot'), say = elem('div', 'ib-say');
   head.append(name, meta);
 
@@ -11622,17 +11626,18 @@ function makeInboxRow(sid, kind) {
   const quick = elem('button', 'mini', '⭐'), go = elem('button', 'mini go', T('보내기', 'Send'));
   quick.title = T('자주 쓰는 지시', 'Saved instructions');
   const tell = async (msg) => {
-    if (!msg) return;
+    if (!msg) return false;
     go.disabled = true;
     const ok = await sayTo(sid, msg);
     go.disabled = false;
     const s = find();
     if (s && remoteNote?.sid === sid) showToast(`${displayName(s)} — ${remoteNote.text}`);
-    if (!ok) return;   // 못 보냈으면 쓴 글을 남긴다
+    if (!ok) return false;   // 못 보냈으면 쓴 글을 남긴다
     if (input.value.trim() === msg) input.value = '';
     say.hidden = true;
     if (s && (DEMO || isVirtualSession(s) || remoteOf(sid)?.listen)) markSeen(s);   // 바로 전해졌으면 확인한 것(맡아 두기만 했으면 줄을 남긴다)
     renderInbox();
+    return true;
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); tell(input.value.trim()); } });
   go.addEventListener('click', () => tell(input.value.trim()));
@@ -11651,7 +11656,7 @@ function makeInboxRow(sid, kind) {
   else foot.append(jump);
   if (kind !== 'wait') foot.append(sayBtn, handBtn);
   foot.append(open);
-  el.append(head, text, files, asksEl, say, foot);
+  el.append(head, recap, text, files, asksEl, answers, say, foot);
 
   const askMap = new Map();
   let progText = null, filesText = '';
@@ -11659,7 +11664,10 @@ function makeInboxRow(sid, kind) {
     const at = done ? s.done : s.since;
     name.textContent = displayName(s);
     meta.textContent = `${teamLabel(s.team)}${at ? ' · ' + fmtAgo(now() - at) : ''}${done && jobTime(s) ? ' · ' + jobTime(s) : ''}`;
-    text.textContent = (kind === 'ask' ? s.ask : done ? plainMd(s.reply) || s.prompt || s.text : s.text) || '';
+    text.textContent = (kind === 'ask' ? s.ask : done ? s.recap || plainMd(s.reply) || s.prompt || s.text : s.text) || '';
+    recap.hidden = kind !== 'ask' || !s.recap;   // 직원이 적은 한 일 — 물음만으로는 무엇에 대한 것인지 모를 때가 있다
+    recap.textContent = recap.hidden ? '' : s.recap;
+    renderAnswers(answers, kind === 'ask' ? s : null, tell);
 
     const c = kind === 'wait' ? null : s.changes, ft = c ? JSON.stringify(c) : '';
     files.hidden = !c;
@@ -13694,6 +13702,7 @@ function initAchieveModal() {
 
 function cancelQueuedSay(sid) {
   if (!sid) return;
+  answeredDone.delete(sid);
   const msg = T('🗑️ 대기 중이던 지시를 취소했어요', '🗑️ Cancelled queued instruction');
   if (DEMO) {
     const r = remoteState?.s?.[sid];
@@ -17819,6 +17828,7 @@ function renderRemote(s) {
   const replyObj = useStopReply ? r.reply : (s.reply ? { text: s.reply, t: s.last } : r.reply);
   $('rAsk').hidden = !s.ask;
   if ($('rAsk').textContent !== (s.ask || '')) $('rAsk').textContent = s.ask || '';
+  renderAnswers($('rAnswers'), s, (text) => sayTo(s.id, text));
   $('rReplyWrap').hidden = !replyObj;
   if (replyObj) {
     $('rReplyHead').textContent = T(`💬 마지막 답 · ${fmtTime(replyObj.t)}`, `💬 Last answer · ${fmtTime(replyObj.t)}`);
@@ -17955,6 +17965,39 @@ async function sendSay() {
   const ok = await sayTo(sid, text);
   $('rSend').disabled = false;
   if (ok && REMOTE && sayEl.value.trim() === text) sayEl.value = '';   // 못 보냈으면 쓴 글을 남긴다
+}
+
+// 한 번 눌러 답하기: 직원의 물음(s.ask)에 바로 할 수 있는 답(s.answers)을 단추로. 적힌 말이 그대로 전해진다.
+const answeredDone = new Map();   // 세션 → { done: 답한 물음, text: 보낸 말 } — 보낸 뒤 다시 일하기 시작할 때까지 단추를 감춘다
+const isAnswered = (s) => {
+  const a = answeredDone.get(s.id), said = remoteOf(s.id)?.said;
+  return a?.done === s.done && !(said && said.text === a.text && said.state !== 'queued' && said.state !== 'delivered');   // 못 전했으면 다시 보인다
+};
+
+/** el 에 답 단추를 그린다. 물음이 그대로면 다시 만들지 않는다. */
+function renderAnswers(el, s, tell) {
+  const list = s?.ask && s.answers && canSay(s) && !isAnswered(s) ? s.answers : [];
+  const sig = list.length ? JSON.stringify([s.id, s.done, s.ask, list]) : '';
+  el.hidden = !list.length;
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  const { id, done, ask } = s || {};
+  el.replaceChildren(...list.map((text) => {
+    const b = elem('button', 'ans-btn', text);
+    b.type = 'button';
+    b.title = T('누르면 이 말을 그대로 보내요', 'Sends exactly these words');
+    b.addEventListener('click', async () => {
+      const cur = data.sessions.find((x) => x.id === id);
+      if (!cur || cur.done !== done || cur.ask !== ask) { showToast(T('그새 물음이 바뀌어 보내지 않았어요', 'The question changed, so nothing was sent')); return; }
+      if (isAnswered(cur)) return;
+      answeredDone.set(id, { done, text });
+      el.hidden = true;
+      if (!await tell(text)) answeredDone.delete(id);   // 못 보냈으면 다시 누를 수 있게
+      const now = data.sessions.find((x) => x.id === id);
+      if (now && el.dataset.sig === sig) renderAnswers(el, now, tell);
+    });
+    return b;
+  }));
 }
 
 /** 직원에게 지시를 보낸다(상세 창·대화방·결재함·자주 쓰는 지시가 모두 이 길로). 보냈으면 true. 안내 글은 remoteNote 에. */
@@ -18431,6 +18474,7 @@ function renderChat(s) {
   $('chatBusy').hidden = !a.busy;
   $('chatBusy').textContent = `${s.icon} ${s.text}…`;
   $('chatSay').hidden = $('rSayWrap').hidden;
+  renderAnswers($('chatAnswers'), s, (text) => sayTo(s.id, text));
   refreshSchedBtns();
   $('chatSaid').textContent = $('rSaid').textContent;
 }
@@ -18881,6 +18925,7 @@ function startDemo() {
           job: base - (i * 7 + 4) * 60000,
           done: p.id === 'demo-a2' ? base - 47000 : p.id === 'demo-c1' ? base - 188000 : undefined,
           ask: p.id === 'demo-c1' ? T('책상과 의자를 넓게 놓는 안과 좁게 놓는 안이 있어요. 어느 쪽으로 할까요?', 'I have a wide layout and a tight one for the desks. Which one should I use?') : undefined,
+          answers: p.id === 'demo-c1' ? [T('넓게 놓는 안으로 해 주세요', 'Go with the wide layout'), T('좁게 놓는 안으로 해 주세요', 'Go with the tight layout')] : undefined,
           stage: p.id === 'demo-a2' ? 3 : ['thinking', 'reading', 'searching', 'browsing', 'planning'].includes(act) ? 1 : 2,
           last: t - 1500,
           started: base - (people.length - i) * 600000,

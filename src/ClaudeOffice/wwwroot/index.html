@@ -106,6 +106,7 @@
       <div id="rStatus" class="rstatus"></div>
       <div id="rAsks"></div>
       <p id="rAsk" class="r-ask" hidden></p>
+      <div id="rAnswers" class="ans-row" hidden></div>
       <div id="rSayWrap">
         <textarea id="rSay" class="field" rows="3" maxlength="1000" placeholder="이 직원에게 보낼 지시 (같은 대화에서 이어서 일합니다)" data-en-ph="Instruction for this employee (continues in the same conversation)"></textarea>
         <div class="rrow"><span id="rSaid" class="dim"></span><button id="rQuick" type="button" class="mini" title="자주 쓰는 지시" data-en-title="Saved instructions">⭐</button><button id="rSched" type="button" class="mini" title="정한 시각에 보내기" data-en-title="Send at a set time">⏰</button><button id="rVoice" type="button" class="mini voice-btn" title="음성으로 지시하기 (Voice Prompt)" data-en-title="Voice-to-Prompt">🎙️</button><button id="rSend" class="mini" data-en="Send">보내기</button></div>
@@ -513,6 +514,7 @@
       <div id="chatList" class="chat-list"></div>
       <div id="chatBusy" class="chat-busy" hidden></div>
       <div id="chatAsks" class="chat-asks"></div>
+      <div id="chatAnswers" class="ans-row" hidden></div>
       <div id="chatSay" class="chat-say">
         <textarea id="chatInput" class="field" rows="2" maxlength="1000" placeholder="이 직원에게 보낼 지시 (Enter 보내기, Shift+Enter 줄바꿈)" data-en-ph="Message this employee (Enter to send, Shift+Enter for a new line)"></textarea>
         <button id="chatQuick" type="button" class="mini" title="자주 쓰는 지시" data-en-title="Saved instructions">⭐</button>
@@ -970,6 +972,6 @@
 
   <!-- QR 코드(휴대폰 보기 설정용) — qrcode-generator 1.4.4, MIT, Kazuhiko Arase -->
   <script src="vendor/qrcode.js"></script>
-  <script src="office.js?v=1.9.99"></script>
+  <script src="office.js?v=2.0.00"></script>
 </body>
 </html>

@@ -47,8 +47,10 @@ internal sealed record EmployeeDto(
     int? Back = null,             // 답은 마쳤고 뒤에서 도는 일을 기다리는 중 — 그 일의 수
     long? Asked = null,           // 이번 지시를 받은 시각(같은 지시인지 가린다)
     long? Job = null,             // 이번 지시에 걸린 시간의 시작점(쉰 시간은 빠져 있다). 마쳤으면 done 까지, 일하는 중이면 지금까지
-    PackedDto? Packed = null,
-    List<GivenDto>? Given = null);    // 마지막 대화 압축
+    PackedDto? Packed = null,     // 마지막 대화 압축
+    List<GivenDto>? Given = null,
+    string[]? Answers = null,     // ask 에 한 번 눌러 할 수 있는 답(누르면 그대로 보낸다)
+    string? Recap = null);        // 직원이 적은 한 일 요약(done 이 있을 때만)
 
 internal sealed record GivenDto(long At, string Path, string? Cap);   // 건네준 파일
 internal sealed record PackedDto(long At, bool Auto, long From, long To);
@@ -157,6 +159,7 @@ internal static class SnapshotBuilder
 
         var internList = interns.ToList();
         var today = now.ToLocalTime().Date;
+        bool isDone = back is null && s.DoneUtc != default && s.EndedUtc < s.DoneUtc;
 
         return new EmployeeDto(
             Id: s.Id,
@@ -185,16 +188,18 @@ internal static class SnapshotBuilder
             Thinking: TranscriptParser.RedactSecrets(s.LastThinking),
             Todos: s.PlanOld ? null : s.Todos?.Select(t => new TodoDto(TranscriptParser.RedactSecrets(t.Content) ?? t.Content, t.Status)).ToList(),
             Secret: s.HasSecret,
-            Done: back is null && s.DoneUtc != default && s.EndedUtc < s.DoneUtc ? Ms(s.DoneUtc) : null,
+            Done: isDone ? Ms(s.DoneUtc) : null,
             Stage: back != null ? 2 : s.Stage > 0 ? s.Stage : null,
             NoNews: s.NoNews ? true : null,
             Changes: ChangesOf(s, internList),
-            Ask: back is null && s.DoneUtc != default && s.EndedUtc < s.DoneUtc ? TranscriptParser.RedactSecrets(s.Ask) : null,
+            Ask: isDone ? TranscriptParser.RedactSecrets(s.Ask) : null,
             Back: back?.Count,
             Asked: s.JobUtc != default ? Ms(s.PromptUtc) : null,
             Job: s.JobUtc != default ? Ms(s.JobUtc) : null,
             Packed: s.Packed is { } p ? new PackedDto(Ms(p.Utc), p.Auto, p.From, p.To) : null,
-            Given: s.Given.Length > 0 ? s.Given.Select(g => new GivenDto(Ms(g.Utc), g.Path, TranscriptParser.RedactSecrets(g.Caption))).ToList() : null);
+            Given: s.Given.Length > 0 ? s.Given.Select(g => new GivenDto(Ms(g.Utc), g.Path, TranscriptParser.RedactSecrets(g.Caption))).ToList() : null,
+            Answers: isDone && s.Ask != null ? s.Answers : null,
+            Recap: isDone ? TranscriptParser.RedactSecrets(s.Wrap?.Recap) : null);
     }
 
     // 뒤에서 도는 일을 어디까지 "남은 일"로 볼지. 켜 둔 서버는 끝나지 않으므로 오래됐거나 그 뒤로 일을 많이 했으면 기다리지 않는다

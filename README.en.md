@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/jibong614/claude-pixel-office?color=7c3aed&label=Release)](https://github.com/jibong614/claude-pixel-office/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4)](https://github.com/jibong614/claude-pixel-office)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)](https://dotnet.microsoft.com/download/dotnet/8.0)
-[![Tests](https://img.shields.io/badge/Tests-300%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
+[![Tests](https://img.shields.io/badge/Tests-326%20Passed-brightgreen)](tests/ClaudeOffice.Tests)
 [![License](https://img.shields.io/github/license/jibong614/claude-pixel-office?color=green)](LICENSE)
 
 **See at a glance what Claude Code, Google Antigravity, Cursor, Windsurf, ChatGPT, and other AI coding assistants are doing — as a retro pixel-art office on Windows with direct instruction delivery.**  
@@ -84,7 +84,7 @@
 - **Direct AI Window Focus & Instruction Delivery**: Send instructions from the virtual office directly into external AI windows with auto-focus and clipboard keystroke injection (`Ctrl+V` + `Enter`).
 - **Built-in MCP Server**: MCP-capable tools such as Claude Desktop, Cursor, Windsurf, and Antigravity report their progress to the office and pick up instructions sent from the office or your phone. Connect each with one button in Settings ([connection guide](#-claude-code--multi-ai-connection)).
 - **Real-Time Action Speech Bubbles**: Shows reading (`Read`), searching (`Grep/Glob`), writing code (`Edit/Write`), running commands (`Bash/PowerShell`), and web queries in clear speech bubbles.
-- **Inbox & Chat Room**: Employees waiting for approval turn red, finished ones turn yellow, and both gather in the 📋 inbox. Answers that end with a question ("Shall I fix it?") are listed separately, and you can approve or reply on the spot. The chat room shows the conversation like a messenger and lets you reply right there.
+- **Inbox & Chat Room**: Employees waiting for approval turn red, finished ones turn yellow, and both gather in the 📋 inbox. Answers that end with a question ("Shall I fix it?") are listed separately with one-click answers, and you can approve or reply on the spot. The chat room shows the conversation like a messenger and lets you reply right there.
 - **"Done" Only When Really Done**: If a background command or an intern is still running, the office waits for it before telling you the work is finished.
 - **Time Taken & Files Changed**: See how long each instruction took and which files changed, with line counts, in the detail drawer and the inbox.
 - **Instruct Several**: Pick employees or teams and send them the same instruction at once. You see when each one will get it and whether it arrived.
@@ -140,7 +140,7 @@
 ### 6. ⚙️ Lightweight, Native Windows Performance
 - **Standalone Transparent Settings**: Right-click the system tray to open a lightweight 820×680 modal without loading the main dashboard.
 - **Light in the Background**: Only the newly added part of each transcript is read, and the office is not drawn while its window is hidden.
-- **300 Passing Automated Unit Tests**: xUnit tests cover transcript parsing, speech-bubble phrases, daily stats, widget placement, MCP, AI platform integration, update checks, and security.
+- **326 Passing Automated Unit Tests**: xUnit tests cover transcript parsing, speech-bubble phrases, daily stats, widget placement, MCP, AI platform integration, update checks, and security.
 
 ---
 
@@ -263,7 +263,7 @@ src/ClaudeOffice/
   ├── SettingsWindow.cs Tray-exclusive 820×680 standalone transparent settings modal
   ├── MainWindow.xaml Main WebView2 host and tray management
   └── wwwroot/        Pure HTML5 Canvas pixel engine (office.js, office.css) · phone page · intro page · installer
-tests/ClaudeOffice.Tests/ 300 automated unit tests (transcript parsing, phrases, stats, widget placement, MCP, security)
+tests/ClaudeOffice.Tests/ 326 automated unit tests (transcript parsing, phrases, stats, widget placement, MCP, security)
 ```
 
 ---

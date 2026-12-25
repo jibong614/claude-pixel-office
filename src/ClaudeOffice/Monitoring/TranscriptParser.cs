@@ -139,6 +139,7 @@ internal static partial class TranscriptParser
                     if (Bool(b, "is_error"))
                     {
                         if (p.Name == "SendUserFile") s.Given = [.. s.Given.Where(g => g.Tool != id)];
+                        if (p.Name == ToolCatalog.WrapTool) s.Wrap = null;
                         var body = TextOf(b, "content") ?? "";
                         var phone = body.Contains("(Claude Office 원격)", StringComparison.Ordinal) || body.Contains("(Claude Office remote)", StringComparison.Ordinal);
                         var rejected = phone
@@ -186,6 +187,7 @@ internal static partial class TranscriptParser
             s.LastPromptFromPhone = false;
             s.Prompts++;
             s.Ask = null;
+            s.Wrap = null;
             s.Log(ts, "📨", L.T("하는 중에 보탠 말: ", "Added while working: ") + ToolCatalog.Clip(clean, 60));
         }
         s.LastPromptBetween = true;
@@ -297,7 +299,7 @@ internal static partial class TranscriptParser
                         {
                             s.SetBase(Activity.Talking, "💬", L.T("답변 쓰는 중", "Writing an answer"), ts);
                             s.LastReply = ToolCatalog.ClipMultiline(ansTxt.Trim(), SnapshotBuilder.ReplyMax);
-                            s.Ask = AskOf(ansTxt);
+                            NoteAsk(s, ansTxt);
                             CheckSecret(s, ansTxt);
                         }
                         break;
@@ -307,6 +309,7 @@ internal static partial class TranscriptParser
                         hasToolUse = true;
                         s.ToolCalls++;
                         s.Ask = null;   // 답 하나가 여러 줄로 나뉘어 오므로 줄마다 지우면 안 된다
+                        s.Wrap = null;
                         var name = Str(b, "name") ?? "도구";
                         var id = Str(b, "id") ?? Guid.NewGuid().ToString("N");
                         var input = b.TryGetProperty("input", out var inp) ? inp : default;
@@ -329,6 +332,7 @@ internal static partial class TranscriptParser
                             }
                         }
                         if (name == "SendUserFile") s.NoteGiven(input, id, s.Cwd, ts);
+                        if (name == ToolCatalog.WrapTool) s.Wrap = QuickAnswers.WrapOf(input);
                         if (name is "TaskStop" or "KillShell" && (Str(input, "task_id") ?? Str(input, "shell_id")) is { } stopped) s.Back.Remove(stopped);
                         var (act, icon) = ToolCatalog.Classify(name);
                         var text = ToolCatalog.Describe(name, input);
@@ -373,6 +377,13 @@ internal static partial class TranscriptParser
         }
     }
 
+    /// <summary>마친 답의 물음과, 바로 누를 수 있는 답. 직원이 물음을 따로 적어 두었으면(마무리 도구) 그것을 쓴다.</summary>
+    private static void NoteAsk(TranscriptState s, string text)
+    {
+        s.Ask = s.Wrap?.Ask ?? AskOf(text);
+        s.Answers = s.Ask is null ? null : s.Wrap is { Answers.Length: > 0 } w ? w.Answers : QuickAnswers.For(s.Ask, s.Wrap?.Ask ?? text);
+    }
+
     private const int AskMax = 160;
 
     /// <summary>
@@ -414,14 +425,30 @@ internal static partial class TranscriptParser
         for (int i = at - 1; i >= 0 && said.Length + parts[i].Length < AskMax; i--) said = parts[i] + " " + said;
         return ToolCatalog.Clip(said, AskMax + 40);
 
-        static string Bare(string x) => x.TrimEnd(' ', '"', '”', '\'', '’', ')', ']');
         static bool Clearly(string x) => AskWhether().IsMatch(Bare(x)) || Bare(x).EndsWith("까요?", StringComparison.Ordinal) && Asks(x) && !x.StartsWith("왜 ", StringComparison.Ordinal);
-        static bool Asks(string x)
+    }
+
+    internal static string Bare(string x) => x.TrimEnd(' ', '"', '”', '\'', '’', ')', ']');
+
+    /// <summary>묻거나 답을 달라는 문장인가.</summary>
+    private static bool Asks(string x)
+    {
+        x = Bare(x);
+        if (x.EndsWith('?') || x.EndsWith('？')) return !AskGreeting().IsMatch(x);
+        return AskWhether().IsMatch(x) || AskPlease().IsMatch(x) && !AskPolite().IsMatch(x);
+    }
+
+    /// <summary>글에 든 물음들(코드 상자 안은 빼고, 서식 기호는 떼고).</summary>
+    internal static List<string> QuestionsIn(string text)
+    {
+        var found = new List<string>();
+        bool code = false;
+        foreach (var line in text.Split('\n'))
         {
-            x = Bare(x);
-            if (x.EndsWith('?') || x.EndsWith('？')) return !AskGreeting().IsMatch(x);
-            return AskWhether().IsMatch(x) || AskPlease().IsMatch(x) && !AskPolite().IsMatch(x);
+            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal)) { code = !code; continue; }
+            if (!code) found.AddRange(SentenceEnds().Split(AskMarks().Replace(AskLead().Replace(line.Trim(), ""), "").Trim()).Where(Asks));
         }
+        return found;
     }
 
     private const int AskLines = 14;
@@ -458,6 +485,7 @@ internal static partial class TranscriptParser
         s.Changed.Clear();
         s.PromptUtc = s.JobUtc = s.JobAtUtc = ts;
         s.Ask = null;
+        s.Wrap = null;
     }
 
     /// <summary>파일 하나를 고친 결과를 적는다. 줄 수는 기록에 있는 것(structuredPatch)만 쓰고, 없으면 모르는 채로 둔다.</summary>
